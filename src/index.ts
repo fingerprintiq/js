@@ -1,4 +1,4 @@
-import type { FingerprintIQConfig, IdentifyResponse, IdentifyPayload, IdentifyOptions, CacheConfig } from "./types";
+import type { FingerprintIQConfig, IdentifyResponse, IdentifyPayload, IdentifyOptions, CacheConfig, AnalyticsEvent, TrackBatchOptions, TrackOptions, TrackResponse } from "./types";
 import { collectAllSignals } from "./collect";
 import { primeBehaviorTracking } from "./signals/behaviorTracker";
 import { initWalletListener, getDiscoveredAddresses, onWalletAddress } from "./signals/wallet-connect";
@@ -177,6 +177,53 @@ export default class FingerprintIQ {
     } finally { clearTimeout(timeoutId); }
   }
 
+  async track(type: string, options?: TrackOptions): Promise<TrackResponse> {
+    const event: AnalyticsEvent = {
+      ...options,
+      type,
+      visitorId: options?.visitorId ?? this.lastVisitorId ?? undefined,
+      path: options?.path ?? (typeof location !== "undefined" ? location.pathname : undefined),
+      title: options?.title ?? (typeof document !== "undefined" ? document.title : undefined),
+      url: options?.url ?? (typeof location !== "undefined" ? location.href : undefined),
+      referrer: options?.referrer ?? (typeof document !== "undefined" ? document.referrer : undefined),
+      timestamp: options?.timestamp ?? Date.now(),
+    };
+    return this.trackBatch([event], {
+      siteId: options?.siteId,
+      source: options?.source ?? "sdk",
+      timeout: options?.timeout,
+    });
+  }
+
+  async trackBatch(events: AnalyticsEvent[], options?: TrackBatchOptions): Promise<TrackResponse> {
+    const effectiveTimeout = options?.timeout ?? this.timeout;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), effectiveTimeout);
+
+    try {
+      const response = await fetch(`${this.endpoint}/v1/analytics/events`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-API-Key": this.apiKey },
+        body: JSON.stringify({
+          siteId: options?.siteId,
+          source: options?.source ?? "sdk",
+          events,
+        }),
+        signal: controller.signal,
+        credentials: "include",
+        keepalive: true,
+      });
+      if (!response.ok) {
+        const errorBody = await response.text();
+        throw new Error(`FingerprintIQ analytics error (${response.status}): ${errorBody || response.statusText}`);
+      }
+      const result = await response.json() as { data?: { accepted?: number }; accepted?: number };
+      return { accepted: result.data?.accepted ?? result.accepted ?? events.length };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
   private getCacheKey(): string {
     return `__fiq_cache_${this.apiKey.slice(0, 8)}__`;
   }
@@ -208,5 +255,5 @@ export default class FingerprintIQ {
   }
 }
 
-export type { FingerprintIQConfig, IdentifyOptions, CacheConfig, IdentifyResponse, Verdicts, IpLocation, SybilRisk, ClientSignals, CanvasSignal, WebGLSignal, WebGPUSignal, AudioSignal, FontSignal, WebRTCSignal, WasmTimingSignal, NavigatorSignal, MediaSignal, ScreenSignal, IntegritySignal, WalletSignal, StorageSignal, MathSignal, DOMRectSignal, HeadlessSignal, SpeechSignal, IntlSignal, TimezoneSignal, CssStyleSignal, CssFeatureSignal, ErrorSignal, WorkerScopeSignal, ResistanceSignal, SvgSignal, WindowFeaturesSignal, HtmlElementSignal, CodecSignal, StatusSignal, PlatformFeaturesSignal, UAClientHintsSignal, UAClientHintsBrand, CapabilityVectorSignal, GeometryVectorSignal, RuntimeVectorSignal, SensorCapabilitiesSignal, BehavioralRiskSignal, RootedSignal, FrameDepthSignal } from "./types";
+export type { FingerprintIQConfig, IdentifyOptions, CacheConfig, AnalyticsEvent, TrackOptions, TrackBatchOptions, TrackResponse, IdentifyResponse, Verdicts, IpLocation, SybilRisk, ClientSignals, CanvasSignal, WebGLSignal, WebGPUSignal, AudioSignal, FontSignal, WebRTCSignal, WasmTimingSignal, NavigatorSignal, MediaSignal, ScreenSignal, IntegritySignal, WalletSignal, StorageSignal, MathSignal, DOMRectSignal, HeadlessSignal, SpeechSignal, IntlSignal, TimezoneSignal, CssStyleSignal, CssFeatureSignal, ErrorSignal, WorkerScopeSignal, ResistanceSignal, SvgSignal, WindowFeaturesSignal, HtmlElementSignal, CodecSignal, StatusSignal, PlatformFeaturesSignal, UAClientHintsSignal, UAClientHintsBrand, CapabilityVectorSignal, GeometryVectorSignal, RuntimeVectorSignal, SensorCapabilitiesSignal, BehavioralRiskSignal, RootedSignal, FrameDepthSignal } from "./types";
 export { requestWalletConnection, getDiscoveredAddresses, onWalletAddress } from "./signals/wallet-connect";

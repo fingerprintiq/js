@@ -13,6 +13,35 @@ export interface IdentifyOptions {
   timeout?: number;
 }
 
+export interface AnalyticsEvent {
+  type: string;
+  siteId?: string;
+  source?: string;
+  path?: string;
+  title?: string;
+  url?: string;
+  referrer?: string;
+  visitorId?: string;
+  sessionId?: string;
+  timestamp?: number;
+  data?: Record<string, unknown>;
+  properties?: Record<string, unknown>;
+}
+
+export interface TrackOptions extends Omit<AnalyticsEvent, "type"> {
+  timeout?: number;
+}
+
+export interface TrackBatchOptions {
+  siteId?: string;
+  source?: string;
+  timeout?: number;
+}
+
+export interface TrackResponse {
+  accepted: number;
+}
+
 export interface CacheConfig {
   storage: "sessionStorage" | "localStorage";
   ttl?: number;

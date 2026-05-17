@@ -70,6 +70,31 @@ describe("FingerprintIQ", () => {
     expect(url).toBe("https://custom.example.com/v1/identify");
   });
 
+  it("track() sends lightweight analytics events", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({ data: { accepted: 1 } }),
+    }));
+
+    const fiq = new FingerprintIQ({ apiKey: "fiq_live_test", endpoint: "https://custom.example.com" });
+    const result = await fiq.track("page_view", {
+      siteId: "docs_123",
+      path: "/quickstart",
+      data: { section: "intro" },
+    });
+
+    expect(result.accepted).toBe(1);
+    const [url, options] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://custom.example.com/v1/analytics/events");
+    expect(options.method).toBe("POST");
+    expect((options.headers as Record<string, string>)["X-API-Key"]).toBe("fiq_live_test");
+    expect(JSON.parse(options.body as string)).toMatchObject({
+      siteId: "docs_123",
+      source: "sdk",
+      events: [{ type: "page_view", siteId: "docs_123", path: "/quickstart", data: { section: "intro" } }],
+    });
+  });
+
   it("bootstraps UA client hints once in the background", async () => {
     Object.defineProperty(navigator, "userAgentData", {
       configurable: true,
