@@ -1,7 +1,7 @@
 {
   "name": "@fingerprintiq/js",
   "version": "0.6.0",
-  "description": "Browser fingerprinting SDK — identify visitors with 99%+ accuracy using 41 client signals fused with server-side TLS/JA4 analysis",
+  "description": "Browser fingerprinting SDK: recognise returning visitors and spot bots, using 41 browser signals and server-side network checks",
   "license": "MIT",
   "type": "module",
   "exports": {

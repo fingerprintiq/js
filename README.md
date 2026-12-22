@@ -5,7 +5,7 @@
 [![bundle size](https://img.shields.io/bundlephobia/minzip/@fingerprintiq/js)](https://bundlephobia.com/package/@fingerprintiq/js)
 [![license](https://img.shields.io/npm/l/@fingerprintiq/js.svg)](./LICENSE)
 
-Browser fingerprinting SDK with 99%+ accuracy. 41 client signals fused with server-side TLS/JA4 analysis.
+Know who is on your page: a returning visitor, a new one, or a bot. The SDK reads 41 browser signals, our edge adds what it sees of the connection, and you get a visitor ID with verdicts.
 
 - **Docs**: [docs.fingerprintiq.com](https://docs.fingerprintiq.com)
 - **SDK reference**: [docs.fingerprintiq.com/sdk/javascript](https://docs.fingerprintiq.com/sdk/javascript)
@@ -31,11 +31,10 @@ const fiq = new FingerprintIQ({ apiKey: 'fiq_live_...' });
 const result = await fiq.identify();
 
 console.log(result.visitorId);      // "iq_01abc..."
-console.log(result.confidence);     // 0.97
-console.log(result.botProbability); // 0.03
+console.log(result.verdicts.bot.result); // false
 ```
 
-Grab an API key from the [FingerprintIQ dashboard](https://fingerprintiq.com/dashboard) — free tier includes 10,000 identifications/month.
+Grab an API key from the [FingerprintIQ dashboard](https://fingerprintiq.com/dashboard) — the free plan includes 25,000 identifications a month.
 
 ## Framework Integrations
 
@@ -94,11 +93,11 @@ Each subpath auto-calls `identify()` on mount. Pass `manual: true` to skip and c
 - Screen & display
 - Prototype lie detection
 - Wallet extension detection (MetaMask, Phantom, etc.) — passive, never triggers popups
-- Storage persistence
-- WebRTC LAN IP
+- Storage availability
+- WebRTC
 - And more...
 
-Server-side signals (JA4 TLS, HTTP/2 settings, ASN classification, RTT coherence) are fused automatically at the edge.
+Our edge adds the TLS handshake, HTTP version, header order, network owner and round-trip time.
 
 ## Configuration
 
@@ -108,25 +107,30 @@ const fiq = new FingerprintIQ({
   endpoint: 'https://...',    // Custom endpoint (default: fingerprintiq.com)
   timeout: 5000,              // API timeout in ms (default: 5000)
   detectWallets: true,        // Detect crypto wallets (default: true)
+  cache: { storage: 'sessionStorage', ttl: 3600 }, // Reuse the last response (default: off)
 });
+```
+
+### What it stores in the browser
+
+By default, no visitor ID. The SDK writes and removes test entries to see which storage works, and keeps one sessionStorage flag. `cache` stores the last response. From version 0.6, `persistence: 'storage'` keeps a signed visitor token in localStorage and a first-party cookie, and `fiq.clearVisitorToken()` removes it. Both may need consent. The IP address is stored on our side with each event. See [Privacy and GDPR](https://docs.fingerprintiq.com/guides/gdpr).
+
+## Check it on your server
+
+A visitor can change what their browser sends you. Send `requestId` to your server and look it up with your secret key:
+
+```typescript
+const res = await fetch(`https://fingerprintiq.com/v1/events/${requestId}`, {
+  headers: { Authorization: `Bearer ${process.env.FINGERPRINTIQ_SECRET_KEY}` },
+});
+const event = await res.json();
 ```
 
 Signal collectors are individually time-boxed so one slow browser API cannot hold up the full `identify()` call. User-Agent Client Hints bootstrap runs in the background and is reused on later calls.
 
 ## Response
 
-```typescript
-interface IdentifyResponse {
-  visitorId: string;
-  confidence: number;        // 0.0 - 1.0
-  botProbability: number;    // 0.0 - 1.0
-  visitCount: number;
-  signals: {
-    client: { ... };
-    server: { ... };
-  };
-}
-```
+`requestId`, `visitorId`, `visitCount`, `botProbability`, `suspectScore`, `confidence`, `verdicts`, `riskFactors`, `ip` and `ipLocation`. `confidence` says how much signal arrived. It is not the chance that the ID is right. Every field is in the [API reference](https://docs.fingerprintiq.com/api/identify).
 
 ## Sibling Packages
 
