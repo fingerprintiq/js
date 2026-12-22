@@ -530,6 +530,14 @@ export interface IdentityResult {
   relatedVisitors?: string[];
 }
 
+export interface RuleDecision {
+  /** Strictest action among your matching rules. Enforce it on your server. */
+  action: "allow" | "flag" | "challenge" | "block";
+  ruleId: string;
+  ruleName: string;
+  reasons: string[];
+}
+
 export interface IdentifyResponse {
   requestId: string;
   visitorId: string;
@@ -544,6 +552,8 @@ export interface IdentifyResponse {
   firstSeenAt: number;
   lastSeenAt: number | null;
   riskFactors: string[];
+  /** What your dashboard rules decided. Null when none matched. */
+  decision?: RuleDecision | null;
   verdicts: Verdicts;
   ip: string;
   ipLocation: IpLocation;
