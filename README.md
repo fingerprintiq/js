@@ -111,6 +111,10 @@ const fiq = new FingerprintIQ({
 });
 ```
 
+### When a visitor leaves early
+
+From version 0.6, the browser finishes sending an `identify()` call that has started, even if the visitor closes or leaves the page. Your page does not get the answer, but the visit is in your dashboard. Signals are collected first, so a visitor who leaves during that step is not recorded.
+
 ### What it stores in the browser
 
 By default, no visitor ID. The SDK writes and removes test entries to see which storage works, and keeps one sessionStorage flag. `cache` stores the last response. From version 0.6, `persistence: 'storage'` keeps a signed visitor token in localStorage and a first-party cookie, and `fiq.clearVisitorToken()` removes it. Both may need consent. The IP address is stored on our side with each event. See [Privacy and GDPR](https://docs.fingerprintiq.com/guides/gdpr).
