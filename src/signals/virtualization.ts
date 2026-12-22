@@ -21,16 +21,8 @@ const EMULATOR_SCREEN_RESOLUTIONS = [
   [412, 915],
 ];
 
-interface BatteryStatusLike {
-  charging: boolean;
-  chargingTime: number;
-  dischargingTime: number;
-  level: number;
-}
-
 type NavigatorVirtualizationFields = Navigator & {
   deviceMemory?: number;
-  getBattery?: () => Promise<BatteryStatusLike>;
 };
 
 export async function collectVirtualization(): Promise<SignalResult<VirtualizationSignal>> {
@@ -70,42 +62,7 @@ export async function collectVirtualization(): Promise<SignalResult<Virtualizati
     }
   } catch { /* ignore */ }
 
-  // 3. Battery always-plugged profile
-  try {
-    const nav = navigator as NavigatorVirtualizationFields;
-    if (typeof nav.getBattery === "function") {
-      const battery = await nav.getBattery();
-      if (
-        battery.charging === true &&
-        battery.level === 1 &&
-        battery.chargingTime === 0 &&
-        battery.dischargingTime === Infinity
-      ) {
-        vmIndicators.push("battery_always_plugged");
-      }
-    }
-  } catch { /* ignore */ }
-
-  // 4. Performance.now() timing jitter (stddev > 0.5ms over 10 samples)
-  try {
-    const samples: number[] = [];
-    for (let i = 0; i < 10; i++) {
-      const t0 = performance.now();
-      // Small busy loop to create a measurable interval
-      let x = 0;
-      for (let j = 0; j < 1000; j++) x += j;
-      void x;
-      samples.push(performance.now() - t0);
-    }
-    const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
-    const variance = samples.reduce((a, b) => a + (b - mean) ** 2, 0) / samples.length;
-    const stddev = Math.sqrt(variance);
-    if (stddev > 0.5) {
-      vmIndicators.push("timing_jitter");
-    }
-  } catch { /* ignore */ }
-
-  // 5. Common VM screen resolutions with DPR 1
+  // 3. Common VM screen resolutions with DPR 1
   try {
     const w = screen.width;
     const h = screen.height;
@@ -122,14 +79,14 @@ export async function collectVirtualization(): Promise<SignalResult<Virtualizati
 
   // --- Emulator Heuristics ---
 
-  // 6. maxTouchPoints > 0 but ontouchstart missing
+  // 4. maxTouchPoints > 0 but ontouchstart missing
   try {
     if (navigator.maxTouchPoints > 0 && !("ontouchstart" in window)) {
       emulatorIndicators.push("touch_mismatch");
     }
   } catch { /* ignore */ }
 
-  // 7. Mobile UA but desktop-class specs (cores > 8 or memory > 8)
+  // 5. Mobile UA but desktop-class specs (cores > 8 or memory > 8)
   try {
     const ua = navigator.userAgent.toLowerCase();
     const isMobileUA = /android|iphone|ipad|ipod|mobile/.test(ua);
@@ -142,7 +99,7 @@ export async function collectVirtualization(): Promise<SignalResult<Virtualizati
     }
   } catch { /* ignore */ }
 
-  // 8. Exact emulator screen sizes with DPR 1
+  // 6. Exact emulator screen sizes with DPR 1
   try {
     const w = screen.width;
     const h = screen.height;

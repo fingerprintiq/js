@@ -24,3 +24,8 @@ describe("collectHeadless", () => {
     expect(result.value.isHeadless).toBe(true);
   });
 });
+
+it("does not report the webdriver property being configurable: it is in every browser", async () => {
+  const { value } = await collectHeadless();
+  expect(value.markers).not.toContain("webdriver_configurable");
+});

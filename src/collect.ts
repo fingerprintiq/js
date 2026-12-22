@@ -44,6 +44,7 @@ import { primeBehaviorTracking } from "./signals/behaviorTracker";
 
 interface CollectOptions {
   detectWallets: boolean;
+  detectDevTools?: boolean;
 }
 
 const DEFAULT_SIGNAL_TIMEOUT_MS = 1500;
@@ -92,7 +93,7 @@ export async function collectAllSignals(options: CollectOptions): Promise<Client
     collectSignal(collectUaClientHints),
     collectSignal(collectCapabilityVector), collectSignal(collectGeometryVector), collectSignal(collectRuntimeVector),
     collectSignal(collectSensorCapabilities), collectSignal(collectBehavioralRisk),
-    collectSignal(collectIncognito), collectSignal(collectDevTools), collectSignal(collectVirtualization), collectSignal(collectRooted), collectSignal(collectFrameDepth),
+    collectSignal(collectIncognito), options.detectDevTools ? collectSignal(collectDevTools) : Promise.resolve(null), collectSignal(collectVirtualization), collectSignal(collectRooted), collectSignal(collectFrameDepth),
   ]);
 
   if (integrity?.value) {

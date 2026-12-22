@@ -5,6 +5,15 @@ export interface FingerprintIQConfig {
   timeout?: number;
   detectWallets?: boolean;
   cache?: CacheConfig | false;
+  /**
+   * "storage" keeps a signed visitor token in your site's own localStorage and a
+   * first-party cookie, which tells apart people whose devices look identical
+   * (two iPhones). It needs consent wherever your cookies do.
+   * Default "none": no identifier is stored.
+   */
+  persistence?: "none" | "storage";
+  /** Probe for open developer tools. Writes to the browser console. Default false. */
+  detectDevTools?: boolean;
 }
 
 export interface IdentifyOptions {
@@ -470,7 +479,14 @@ export interface ClientSignals {
 }
 
 export interface Verdicts {
-  bot: { result: boolean; probability: number };
+  bot: {
+    result: boolean;
+    probability: number;
+    /** What sort of bot, when `result` is true. */
+    kind?: "crawler" | "automation" | "spoofed_device" | "unknown" | null;
+    /** Operator or tool, such as "Meta" or "Playwright", when known. */
+    name?: string | null;
+  };
   vpn: { result: boolean; confidence: number };
   tor: { result: boolean };
   proxy: { result: boolean };
@@ -503,9 +519,24 @@ export interface SybilRisk {
   reasons: string[];
 }
 
+export interface IdentityResult {
+  /** How the visitor was recognised. */
+  method: "token" | "exact" | "fuzzy" | "new";
+  /** How sure we are that `visitorId` is the right one, 0 to 1. */
+  confidence: number;
+  /** Many devices look like this one, so treat a match as a hint. */
+  lowEntropy: boolean;
+  /** Visitors on an indistinguishable device that were kept separate. */
+  relatedVisitors?: string[];
+}
+
 export interface IdentifyResponse {
   requestId: string;
   visitorId: string;
+  identity?: IdentityResult;
+  /** Only with `persistence: "storage"`. The SDK stores it for you. */
+  visitorToken?: string;
+  /** How complete the collected signals are. For match quality see `identity.confidence`. */
   confidence: number;
   botProbability: number;
   suspectScore: number;
@@ -536,6 +567,8 @@ export interface IdentifyPayload {
   walletAddresses?: string[];
   tag?: unknown;
   linkedId?: string;
+  persistence?: boolean;
+  visitorToken?: string;
 }
 
 export interface WalletConnection {

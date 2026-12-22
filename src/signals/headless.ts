@@ -1,7 +1,6 @@
 import type { HeadlessSignal, SignalResult } from "../types";
 
 interface AutomationWindowFields {
-  _notificationDenied?: boolean;
   _phantom?: object;
   _selenium?: object;
   __nightmare?: object;
@@ -40,14 +39,6 @@ export async function collectHeadless(): Promise<SignalResult<HeadlessSignal>> {
   // WebDriver flag
   if (nav?.webdriver === true) markers.push("webdriver");
 
-  // Check if webdriver is writable (real browsers lock it)
-  try {
-    const desc = typeof Navigator === "undefined"
-      ? undefined
-      : Object.getOwnPropertyDescriptor(Navigator.prototype, "webdriver");
-    if (desc && desc.configurable) markers.push("webdriver_configurable");
-  } catch { /* ignore */ }
-
   // Selenium markers
   if (win._selenium !== undefined) markers.push("selenium");
   if (win.__selenium_unwrapped !== undefined) markers.push("selenium_unwrapped");
@@ -70,7 +61,8 @@ export async function collectHeadless(): Promise<SignalResult<HeadlessSignal>> {
 
   // Chrome-specific: real Chrome has window.chrome
   const ua = (nav?.userAgent ?? "").toLowerCase();
-  const claimsChrome = ua.includes("chrome") && !ua.includes("edg");
+  // In-app webviews and Android Chrome lack window.chrome or plugins by design.
+  const claimsChrome = ua.includes("chrome") && !ua.includes("edg") && !/android|mobile/.test(ua);
   if (claimsChrome && !win.chrome) markers.push("missing_chrome_object");
 
   // HeadlessChrome in user agent
@@ -91,13 +83,6 @@ export async function collectHeadless(): Promise<SignalResult<HeadlessSignal>> {
   if (typeof deviceMem === "number" && (deviceMem <= 0 || deviceMem > 256)) {
     markers.push("impossible_device_memory");
   }
-
-  // Notification permission anomaly (headless browsers often have "denied" even before asking)
-  try {
-    if (typeof Notification !== "undefined" && Notification.permission === "denied" && !win._notificationDenied) {
-      // This alone isn't conclusive, but combined with other markers it helps
-    }
-  } catch { /* ignore */ }
 
   // DOM automation interfaces
   if (win.domAutomation !== undefined || win.domAutomationController !== undefined) {

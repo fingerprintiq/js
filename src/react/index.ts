@@ -37,6 +37,8 @@ export function useFingerprintIQ(
     config.endpoint,
     config.timeout,
     config.detectWallets,
+    config.persistence,
+    config.detectDevTools,
     cacheStorage,
     cacheTtl,
   ]);
@@ -61,16 +63,22 @@ export function useFingerprintIQ(
     [],
   );
 
+  // Compare options by value. `identifyOptions={{ ... }}` is a new object on every
+  // render, and depending on it would identify again after each response, forever.
+  const optionsRef = useRef(identifyOptions);
+  optionsRef.current = identifyOptions;
+  const optionsKey = JSON.stringify(identifyOptions ?? null);
+
   useEffect(() => {
     if (manual) {
       setLoading(false);
       return;
     }
 
-    identify(identifyOptions).catch(() => {
+    identify(optionsRef.current).catch(() => {
       // error already captured in state
     });
-  }, [identify, identifyOptions, manual]);
+  }, [identify, optionsKey, manual]);
 
   return { result, loading, error, identify };
 }

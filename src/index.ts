@@ -1,5 +1,6 @@
 import type { FingerprintIQConfig, IdentifyResponse, IdentifyPayload, IdentifyOptions, CacheConfig, AnalyticsEvent, TrackBatchOptions, TrackOptions, TrackResponse } from "./types";
 import { collectAllSignals } from "./collect";
+import { clearVisitorToken, readVisitorToken, writeVisitorToken } from "./visitor-token";
 import { primeBehaviorTracking } from "./signals/behaviorTracker";
 import { initWalletListener, getDiscoveredAddresses, onWalletAddress } from "./signals/wallet-connect";
 
@@ -8,12 +9,22 @@ const DEFAULT_TIMEOUT = 5_000;
 const CH_BOOTSTRAP_KEY = "__fiq_ua_ch_bootstrapped__";
 const WALLET_LINK_DEBOUNCE_MS = 300;
 
+/**
+ * Identify calls on the wire, per project. Two at once from a browser we have
+ * never seen would each be given a new visitor ID (React StrictMode mounts
+ * twice; so do two components using the hook), so identical calls share one
+ * request and different ones wait their turn.
+ */
+const inFlight = new Map<string, { options: string; response: Promise<IdentifyResponse> }>();
+
 export default class FingerprintIQ {
   private readonly apiKey: string;
   private readonly endpoint: string;
   private readonly timeout: number;
   private readonly detectWallets: boolean;
   private readonly cache: CacheConfig | false;
+  private readonly persistence: "none" | "storage";
+  private readonly detectDevTools: boolean;
 
   // Tracks the visitorId returned from the most recent identify() call.
   // Wallet-link auto-sync only runs once we have a visitor to attach to.
@@ -31,6 +42,8 @@ export default class FingerprintIQ {
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
     this.detectWallets = config.detectWallets ?? true;
     this.cache = config.cache ?? false;
+    this.persistence = config.persistence ?? "none";
+    this.detectDevTools = config.detectDevTools ?? false;
     primeBehaviorTracking();
     if (this.detectWallets) {
       initWalletListener();
@@ -130,9 +143,45 @@ export default class FingerprintIQ {
       if (cached) return { ...cached, cacheHit: true };
     }
 
+    const lane = `${this.endpoint}|${this.apiKey}`;
+    const key = JSON.stringify([options?.tag, options?.linkedId, this.persistence]);
+    const running = inFlight.get(lane);
+    if (running?.options === key) {
+      const shared = await running.response;
+      this.remember(shared);
+      return shared;
+    }
+
+    const response = (running ? running.response.catch(() => {}) : Promise.resolve())
+      .then(() => this.requestIdentify(options));
+    const entry = { options: key, response };
+    inFlight.set(lane, entry);
+    try {
+      return await response;
+    } finally {
+      if (inFlight.get(lane) === entry) inFlight.delete(lane);
+    }
+  }
+
+  /** Forget this browser. Call it when a visitor withdraws consent. */
+  clearVisitorToken(): void {
+    clearVisitorToken(this.apiKey);
+  }
+
+  private remember(result: IdentifyResponse): void {
+    if (!result?.visitorId) return;
+    this.lastVisitorId = result.visitorId;
+    // Addresses that arrived while identify() was running can be sent now.
+    if (this.walletLinkPending.size > 0) this.scheduleWalletLink();
+  }
+
+  private async requestIdentify(options?: IdentifyOptions): Promise<IdentifyResponse> {
     void this.ensureClientHintsBootstrapped();
 
-    const signals = await collectAllSignals({ detectWallets: this.detectWallets });
+    const signals = await collectAllSignals({
+      detectWallets: this.detectWallets,
+      detectDevTools: this.detectDevTools,
+    });
     const payload: IdentifyPayload = {
       signals, timestamp: Date.now(),
       url: typeof location !== "undefined" ? location.href : "",
@@ -146,6 +195,11 @@ export default class FingerprintIQ {
 
     if (options?.tag !== undefined) payload.tag = options.tag;
     if (options?.linkedId !== undefined) payload.linkedId = options.linkedId;
+    if (this.persistence === "storage") {
+      payload.persistence = true;
+      const token = readVisitorToken(this.apiKey);
+      if (token) payload.visitorToken = token;
+    }
 
     const effectiveTimeout = options?.timeout ?? this.timeout;
     const controller = new AbortController();
@@ -165,14 +219,10 @@ export default class FingerprintIQ {
       }
       const result = (await response.json()) as IdentifyResponse;
       if (this.cache) this.writeCache(result);
-      if (result?.visitorId) {
-        this.lastVisitorId = result.visitorId;
-        // Any addresses that arrived while we were waiting on identify()
-        // get flushed immediately now that we have a visitorId.
-        if (this.walletLinkPending.size > 0) {
-          this.scheduleWalletLink();
-        }
+      if (this.persistence === "storage" && result.visitorToken) {
+        writeVisitorToken(this.apiKey, result.visitorToken);
       }
+      this.remember(result);
       return result;
     } finally { clearTimeout(timeoutId); }
   }
@@ -255,5 +305,5 @@ export default class FingerprintIQ {
   }
 }
 
-export type { FingerprintIQConfig, IdentifyOptions, CacheConfig, AnalyticsEvent, TrackOptions, TrackBatchOptions, TrackResponse, IdentifyResponse, Verdicts, IpLocation, SybilRisk, ClientSignals, CanvasSignal, WebGLSignal, WebGPUSignal, AudioSignal, FontSignal, WebRTCSignal, WasmTimingSignal, NavigatorSignal, MediaSignal, ScreenSignal, IntegritySignal, WalletSignal, StorageSignal, MathSignal, DOMRectSignal, HeadlessSignal, SpeechSignal, IntlSignal, TimezoneSignal, CssStyleSignal, CssFeatureSignal, ErrorSignal, WorkerScopeSignal, ResistanceSignal, SvgSignal, WindowFeaturesSignal, HtmlElementSignal, CodecSignal, StatusSignal, PlatformFeaturesSignal, UAClientHintsSignal, UAClientHintsBrand, CapabilityVectorSignal, GeometryVectorSignal, RuntimeVectorSignal, SensorCapabilitiesSignal, BehavioralRiskSignal, RootedSignal, FrameDepthSignal } from "./types";
+export type { FingerprintIQConfig, IdentifyOptions, CacheConfig, AnalyticsEvent, TrackOptions, TrackBatchOptions, TrackResponse, IdentifyResponse, IdentityResult, Verdicts, IpLocation, SybilRisk, ClientSignals, CanvasSignal, WebGLSignal, WebGPUSignal, AudioSignal, FontSignal, WebRTCSignal, WasmTimingSignal, NavigatorSignal, MediaSignal, ScreenSignal, IntegritySignal, WalletSignal, StorageSignal, MathSignal, DOMRectSignal, HeadlessSignal, SpeechSignal, IntlSignal, TimezoneSignal, CssStyleSignal, CssFeatureSignal, ErrorSignal, WorkerScopeSignal, ResistanceSignal, SvgSignal, WindowFeaturesSignal, HtmlElementSignal, CodecSignal, StatusSignal, PlatformFeaturesSignal, UAClientHintsSignal, UAClientHintsBrand, CapabilityVectorSignal, GeometryVectorSignal, RuntimeVectorSignal, SensorCapabilitiesSignal, BehavioralRiskSignal, RootedSignal, FrameDepthSignal } from "./types";
 export { requestWalletConnection, getDiscoveredAddresses, onWalletAddress } from "./signals/wallet-connect";
