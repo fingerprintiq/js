@@ -490,6 +490,8 @@ export interface Verdicts {
   vpn: { result: boolean; confidence: number };
   tor: { result: boolean };
   proxy: { result: boolean };
+  /** iCloud Private Relay. Not counted as a VPN. Missing in responses from before December 2026. */
+  relay?: { result: boolean };
   incognito: { result: boolean };
   tampering: { result: boolean; anomalyScore: number };
   headless: { result: boolean };
