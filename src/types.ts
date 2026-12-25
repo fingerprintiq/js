@@ -102,6 +102,8 @@ export interface WebRTCSignal {
   candidateCount: number;
   candidateTypes: string[];
   multipleNics: boolean;
+  /** Added by the server in place of the address: is the browser on the network the request came from? */
+  publicNetwork?: "same" | "elsewhere";
 }
 
 export interface WasmTimingSignal {
