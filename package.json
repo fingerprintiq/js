@@ -1,7 +1,7 @@
 {
   "name": "@fingerprintiq/js",
-  "version": "0.6.0",
-  "description": "Browser fingerprinting SDK: recognise returning visitors and spot bots, using 41 browser signals and server-side network checks",
+  "version": "0.7.0",
+  "description": "Browser fingerprinting SDK: recognise returning visitors and spot bots, using 31 browser signals and server-side network checks",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -38,6 +38,7 @@
     "build": "tsup",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "bench": "node scripts/bench.mjs",
     "prepublishOnly": "pnpm build"
   },
   "keywords": [
@@ -77,6 +78,7 @@
     "@types/react-dom": "^19.2.3",
     "@vue/test-utils": "^2.4.6",
     "jsdom": "^26.1.0",
+    "playwright": "^1.66.1",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
     "tsup": "^8.4.0",

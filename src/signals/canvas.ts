@@ -1,13 +1,13 @@
-import type { SignalResult, CanvasSignal } from "../types";
+import type { CanvasSignal } from "../types";
 import { sha256 } from "../hash";
 
-function renderScene(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): void {
-  const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+function renderScene(ctx: CanvasRenderingContext2D, { width, height }: HTMLCanvasElement): void {
+  const gradient = ctx.createLinearGradient(0, 0, width, height);
   gradient.addColorStop(0, "#ff6b6b");
   gradient.addColorStop(0.5, "#4ecdc4");
   gradient.addColorStop(1, "#45b7d1");
   ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, width, height);
 
   ctx.fillStyle = "#1a1a2e";
   ctx.font = "18px Arial";
@@ -33,48 +33,43 @@ function renderScene(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): 
   ctx.fillText("\u{1F600}\u{1F680}\u{1F308}\u{1F3B5}", 180, 80);
 }
 
+const PATCH = 16;
+
 /**
- * Browsers that intentionally farble canvas output (Safari 17+, Firefox 120+ RFP).
- * We still collect — the hash is informative when paired with isFarbled, and detecting
- * spoofed-non-farbling on these UAs is a high-value bot signal.
+ * How many of 256 solid pixels come back in another colour. An untouched
+ * browser returns every one as it was painted.
  */
-function browserFarblesCanvas(): boolean {
-  try {
-    const ua = navigator.userAgent;
-    const safariMatch = ua.match(/Version\/(\d+)\.\d+.*Safari/);
-    if (safariMatch && parseInt(safariMatch[1]!, 10) >= 17) return true;
-    const firefoxMatch = ua.match(/Firefox\/(\d+)/);
-    if (firefoxMatch && parseInt(firefoxMatch[1]!, 10) >= 120) return true;
-  } catch { /* ignore */ }
-  return false;
+export function alteredPixels(): { altered: number; unstable: boolean } {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = PATCH;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return { altered: 0, unstable: false };
+  // Many colours, because some browsers leave plain canvases alone.
+  const colours = Array.from({ length: PATCH * PATCH }, (_, i) => [(i * 37) & 255, (i * 91) & 255, (i * 151) & 255]);
+  colours.forEach((colour, i) => {
+    ctx.fillStyle = `rgb(${colour})`;
+    ctx.fillRect(i % PATCH, Math.floor(i / PATCH), 1, 1);
+  });
+  const pixels = ctx.getImageData(0, 0, PATCH, PATCH).data;
+  return {
+    altered: colours.filter((colour, i) => colour.some((channel, k) => pixels[i * 4 + k] !== channel)).length,
+    unstable: canvas.toDataURL() !== canvas.toDataURL(),
+  };
 }
 
-export async function collectCanvas(): Promise<SignalResult<CanvasSignal> | null> {
-  const start = performance.now();
-  try {
-    const canvas = document.createElement("canvas");
-    canvas.width = 300;
-    canvas.height = 150;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-
-    // Two renders are enough to detect noise; saves ~33% canvas CPU.
-    const renders: string[] = [];
-    for (let i = 0; i < 2; i++) {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      renderScene(ctx, canvas);
-      renders.push(canvas.toDataURL("image/png"));
-    }
-
-    const renderFarbled = renders[0] !== renders[1];
-    const isFarbled = renderFarbled || browserFarblesCanvas();
-    const hash = await sha256(renders[0]!);
-
-    return {
-      value: { hash, isFarbled },
-      duration: performance.now() - start,
-    };
-  } catch {
-    return null;
-  }
+/** Safari paints in another process, and reading too early waits for it. So read `later`. */
+export async function collectCanvas(later: Promise<unknown>): Promise<CanvasSignal | null> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 300;
+  canvas.height = 150;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  renderScene(ctx, canvas);
+  await later;
+  const png = canvas.toDataURL("image/png");
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const { altered, unstable } = alteredPixels();
+  const noise = altered > 0 || unstable;
+  const [hash, pixelHash] = await Promise.all([sha256(png), sha256(data)]);
+  return { hash, pixelHash, noise, isFarbled: noise };
 }

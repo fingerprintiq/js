@@ -1,113 +1,172 @@
-import type { ClientSignals } from "./types";
+import type { ClientSignals, SignalResult } from "./types";
+import { withFrame, type FrameWindow } from "./frame";
+import { breathe, sleep } from "./schedule";
+import { collectAudio } from "./signals/audio";
+import { ENOUGH_BEHAVIOR_MS, trackBehavior } from "./signals/behavior";
 import { collectCanvas } from "./signals/canvas";
+import { collectCapabilityVector } from "./signals/capabilityVector";
+import { collectCodecs } from "./signals/codecs";
+import { collectCssStyle } from "./signals/cssStyle";
+import { collectDOMRect } from "./signals/domrect";
+import { collectFonts } from "./signals/fonts";
+import { collectGeometryVector } from "./signals/geometryVector";
+import { checkWidevine, findMarkers } from "./signals/headless";
+import { collectIncognito } from "./signals/incognito";
+import { collectIntegrity } from "./signals/integrity";
+import { collectIntl } from "./signals/intl";
+import { collectMath } from "./signals/math";
+import { collectNavigator } from "./signals/navigator";
+import { collectPlatformFeatures } from "./signals/platformFeatures";
+import { collectResistance } from "./signals/resistance";
+import { collectRuntimeVector } from "./signals/runtimeVector";
+import { collectScreen } from "./signals/screen";
+import { collectSpeech } from "./signals/speech";
+import { collectSvg } from "./signals/svg";
+import { collectTimezone } from "./signals/timezone";
+import { collectUaClientHints } from "./signals/uaClientHints";
+import { collectVirtualization } from "./signals/virtualization";
+import { collectWallets } from "./signals/wallets";
 import { collectWebGL } from "./signals/webgl";
 import { collectWebGPU } from "./signals/webgpu";
-import { collectAudio } from "./signals/audio";
-import { collectFonts } from "./signals/fonts";
 import { collectWebRTC } from "./signals/webrtc";
-import { collectWasmTiming } from "./signals/wasm";
-import { collectNavigator } from "./signals/navigator";
-import { collectMedia } from "./signals/media";
-import { collectScreen } from "./signals/screen";
-import { collectIntegrity } from "./signals/integrity";
-import { collectWallets } from "./signals/wallets";
-import { collectStorage } from "./signals/storage";
-import { collectMath } from "./signals/math";
-import { collectDOMRect } from "./signals/domrect";
-import { collectHeadless } from "./signals/headless";
-import { collectSpeech } from "./signals/speech";
-import { collectIntl } from "./signals/intl";
-import { collectTimezone } from "./signals/timezone";
-import { collectCssStyle } from "./signals/cssStyle";
-import { collectCssFeatures } from "./signals/cssFeatures";
-import { collectErrors } from "./signals/errors";
 import { collectWorkerScope } from "./signals/workerScope";
-import { collectResistance } from "./signals/resistance";
-import { collectSvg } from "./signals/svg";
-import { collectWindowFeatures } from "./signals/windowFeatures";
-import { collectHtmlElement } from "./signals/htmlElement";
-import { collectCodecs } from "./signals/codecs";
-import { collectStatus } from "./signals/status";
-import { collectPlatformFeatures } from "./signals/platformFeatures";
-import { collectUaClientHints } from "./signals/uaClientHints";
-import { collectCapabilityVector } from "./signals/capabilityVector";
-import { collectGeometryVector } from "./signals/geometryVector";
-import { collectRuntimeVector } from "./signals/runtimeVector";
-import { collectSensorCapabilities } from "./signals/sensorCapabilities";
-import { collectBehavioralRisk } from "./signals/behavioralRisk";
-import { collectIncognito } from "./signals/incognito";
-import { collectDevTools } from "./signals/devTools";
-import { collectVirtualization } from "./signals/virtualization";
-import { collectRooted } from "./signals/rooted";
-import { collectFrameDepth } from "./signals/frameDepth";
-import { primeBehaviorTracking } from "./signals/behaviorTracker";
 
-interface CollectOptions {
+export type SignalName = keyof ClientSignals;
+export type Signals = Partial<ClientSignals>;
+type Pause = () => Promise<void>;
+
+export interface CollectOptions {
   detectWallets: boolean;
   detectDevTools?: boolean;
 }
 
-const DEFAULT_SIGNAL_TIMEOUT_MS = 1500;
+const LIMIT_MS = 1500;
+/** These wait for the page, or for a voice list that takes a few seconds to fill. */
+const PATIENT = new Set(["fonts", "intl", "speech"]);
+const PATIENT_LIMIT_MS = 5000;
 
-async function collectSignal<T>(
-  collector: () => Promise<T>,
-  timeoutMs = DEFAULT_SIGNAL_TIMEOUT_MS,
-): Promise<T | null> {
-  let timeoutId: ReturnType<typeof setTimeout> | null = null;
-  const timeout = new Promise<null>((resolve) => {
-    timeoutId = setTimeout(() => resolve(null), timeoutMs);
-  });
+/** Not needed to recognise a visitor, so the first request leaves without them. */
+const SLOW: { [Name in SignalName]?: (pause: Pause) => unknown } = {
+  webgpu: collectWebGPU,
+  incognito: collectIncognito,
+  webrtc: collectWebRTC,
+  speech: collectSpeech,
+  fonts: collectFonts,
+  codec: collectCodecs,
+  intl: collectIntl,
+};
 
+/** What costs time and cannot change while the page is open is read once. */
+const known: Signals = {};
+const started = new Map<SignalName, Promise<void>>();
+
+async function timed(collect: () => unknown, limitMs = LIMIT_MS): Promise<SignalResult<any> | null> {
+  const start = performance.now();
   try {
-    return await Promise.race([collector(), timeout]);
+    const value = await Promise.race([collect(), sleep(limitMs)]);
+    return value == null ? null : { value, duration: Math.round((performance.now() - start) * 10) / 10 };
   } catch {
     return null;
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 
-export async function collectAllSignals(options: CollectOptions): Promise<ClientSignals> {
-  primeBehaviorTracking();
-
-  const [
-    canvas, webgl, webgpu, audio, fonts, webrtc, wasmTiming,
-    navigator, media, screen, integrity, wallets, storage,
-    math, domRect, headless,
-    speech, intl, timezone, cssStyle, cssFeatures, error, workerScope, resistance,
-    svg, windowFeatures, htmlElement, codec, status, platformFeatures,
-    uaClientHints, capabilityVector, geometryVector, runtimeVector,
-    sensorCapabilities, behavioralRisk,
-    incognito, devTools, virtualization, rooted, frameDepth,
-  ] = await Promise.all([
-    collectSignal(collectCanvas), collectSignal(collectWebGL), collectSignal(collectWebGPU), collectSignal(collectAudio),
-    collectSignal(collectFonts), collectSignal(collectWebRTC), collectSignal(collectWasmTiming), collectSignal(collectNavigator),
-    collectSignal(collectMedia), collectSignal(collectScreen), collectSignal(collectIntegrity),
-    options.detectWallets ? collectSignal(collectWallets) : Promise.resolve(null),
-    collectSignal(collectStorage),
-    collectSignal(collectMath), collectSignal(collectDOMRect), collectSignal(collectHeadless),
-    collectSignal(collectSpeech), collectSignal(collectIntl), collectSignal(collectTimezone), collectSignal(collectCssStyle), collectSignal(collectCssFeatures),
-    collectSignal(collectErrors), collectSignal(collectWorkerScope), collectSignal(collectResistance),
-    collectSignal(collectSvg), collectSignal(collectWindowFeatures), collectSignal(collectHtmlElement),
-    collectSignal(collectCodecs), collectSignal(collectStatus), collectSignal(collectPlatformFeatures),
-    collectSignal(collectUaClientHints),
-    collectSignal(collectCapabilityVector), collectSignal(collectGeometryVector), collectSignal(collectRuntimeVector),
-    collectSignal(collectSensorCapabilities), collectSignal(collectBehavioralRisk),
-    collectSignal(collectIncognito), options.detectDevTools ? collectSignal(collectDevTools) : Promise.resolve(null), collectSignal(collectVirtualization), collectSignal(collectRooted), collectSignal(collectFrameDepth),
-  ]);
-
-  if (integrity?.value) {
-    integrity.value.workerMismatch = (workerScope?.value?.mismatches.length ?? 0) > 0;
+function readOnce(name: SignalName, collect: () => unknown, limitMs?: number): Promise<void> {
+  let reading = started.get(name);
+  if (!reading) {
+    reading = timed(collect, limitMs).then((result) => { known[name] = result; });
+    started.set(name, reading);
   }
+  return reading;
+}
 
-  return {
-    canvas, webgl, webgpu, audio, fonts, webrtc, wasmTiming,
-    navigator, media, screen, integrity, wallets, storage,
-    math, domRect, headless,
-    speech, intl, timezone, cssStyle, cssFeatures, error, workerScope, resistance,
-    svg, windowFeatures, htmlElement, codec, status, platformFeatures,
-    uaClientHints, capabilityVector, geometryVector, runtimeVector,
-    sensorCapabilities, behavioralRisk,
-    incognito, devTools, virtualization, rooted, frameDepth,
+const seenMarkers = new Set<string>();
+
+/**
+ * Drivers and agents leave traces while they work and may remove them after, so
+ * we look again for the second request and keep what we saw before.
+ */
+function readAutomation(frame: FrameWindow, options: CollectOptions): Signals {
+  const now = findMarkers(frame);
+  now.forEach((marker) => seenMarkers.add(marker));
+  const headless = { value: { isHeadless: seenMarkers.size >= 2, markers: [...seenMarkers] }, duration: 0 };
+  if (!options.detectDevTools) return { headless };
+  const indicators = now.filter((marker) => marker === "cdp_attached");
+  return { headless, devTools: { value: { isOpen: indicators.length > 0, indicators }, duration: 0 } };
+}
+
+const readBehavior = () => trackBehavior().snapshot();
+
+/** What decides who the visitor is and whether a tool drives the browser, in tasks too short to notice. */
+export async function collectFast(options: CollectOptions): Promise<Signals> {
+  const fresh: Signals = {};
+  const readings: Promise<void>[] = [];
+  const once = (name: SignalName, collect: () => unknown) => readings.push(readOnce(name, collect));
+  const now = (name: SignalName, collect: () => unknown) =>
+    readings.push(timed(collect).then((result) => { fresh[name] = result; }));
+  const graphics = async () => {
+    await started.get("webgl");
+    return known.webgl?.value ?? null;
   };
+
+  // These work on other threads, so they get a head start.
+  once("workerScope", () => collectWorkerScope(graphics));
+  once("uaClientHints", collectUaClientHints);
+  void checkWidevine();
+  let othersDone = () => {};
+  const others = new Promise<void>((resolve) => { othersDone = resolve; });
+  once("canvas", () => collectCanvas(others));
+  await breathe();
+  once("audio", collectAudio);
+  await breathe();
+  once("webgl", collectWebGL);
+  await breathe();
+  once("resistance", collectResistance);
+  once("math", collectMath);
+  once("platformFeatures", collectPlatformFeatures);
+  await breathe();
+  withFrame((frame) => {
+    once("cssStyle", () => collectCssStyle(frame));
+    once("domRect", () => collectDOMRect(frame.document));
+    once("svg", () => collectSvg(frame.document));
+    now("integrity", () => collectIntegrity(frame));
+    Object.assign(fresh, readAutomation(frame, options));
+  });
+  await breathe();
+  once("virtualization", async () => collectVirtualization(await graphics()));
+  now("capabilityVector", collectCapabilityVector);
+  now("geometryVector", collectGeometryVector);
+  now("runtimeVector", collectRuntimeVector);
+  now("navigator", collectNavigator);
+  now("screen", collectScreen);
+  now("timezone", collectTimezone);
+  if (options.detectWallets) now("wallets", collectWallets);
+  if (trackBehavior().elapsedMs >= ENOUGH_BEHAVIOR_MS) now("behavioralRisk", readBehavior);
+  await breathe();
+  othersDone();
+
+  await Promise.all(readings);
+  if (fresh.integrity) fresh.integrity.value.workerMismatch = Boolean(known.workerScope?.value.mismatches.length);
+  return { ...known, ...fresh };
+}
+
+/** The slow signals that `signals` does not hold yet. */
+export function missingFrom(signals: Signals): SignalName[] {
+  return ([...Object.keys(SLOW), "behavioralRisk"] as SignalName[]).filter((name) => !(name in signals));
+}
+
+/** Read the slow signals. `pause` runs before each task. */
+export async function collectSlow(pause: Pause): Promise<void> {
+  const readings: Promise<void>[] = [];
+  for (const [name, collect] of Object.entries(SLOW)) {
+    await pause();
+    readings.push(readOnce(name as SignalName, () => collect(pause), PATIENT.has(name) ? PATIENT_LIMIT_MS : LIMIT_MS));
+  }
+  await Promise.all(readings);
+}
+
+/** Those of `names` that are ready, and a second look for automation. Synchronous, because the page may be closing. */
+export function collectLate(names: SignalName[], options: CollectOptions): Signals {
+  const late: Signals = Object.fromEntries(names.filter((name) => name in known).map((name) => [name, known[name]]));
+  if (names.includes("behavioralRisk")) late.behavioralRisk = { value: readBehavior(), duration: 0 };
+  return { ...late, ...withFrame((frame) => readAutomation(frame, options)) };
 }

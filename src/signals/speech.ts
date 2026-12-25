@@ -1,50 +1,39 @@
-import type { SignalResult, SpeechSignal } from "../types";
+import type { SpeechSignal } from "../types";
 import { sha256 } from "../hash";
 
-export async function collectSpeech(): Promise<SignalResult<SpeechSignal> | null> {
-  const start = performance.now();
-  try {
-    if (typeof speechSynthesis === "undefined") return null;
+/** Chrome adds voices in several rounds, up to a few seconds after the first. */
+const QUIET_MS = 1000;
 
-    let voices = speechSynthesis.getVoices();
-
-    if (voices.length === 0) {
-      voices = await new Promise<SpeechSynthesisVoice[]>((resolve) => {
-        const timeout = setTimeout(() => resolve([]), 800);
-        speechSynthesis.onvoiceschanged = () => {
-          clearTimeout(timeout);
-          resolve(speechSynthesis.getVoices());
-        };
-      });
-    }
-
-    if (voices.length === 0) return null;
-
-    const localVoices = voices
-      .filter((v) => v.localService)
-      .map((v) => v.name)
-      .sort();
-
-    const remoteVoiceCount = voices.filter((v) => !v.localService).length;
-    const defaultVoice = voices.find((v) => v.default)?.name ?? null;
-
-    const hashInput = voices
-      .map((v) => `${v.name}:${v.lang}:${v.localService}`)
-      .sort()
-      .join("|");
-    const hash = await sha256(hashInput);
-
-    return {
-      value: {
-        voiceCount: voices.length,
-        localVoices,
-        remoteVoiceCount,
-        defaultVoice,
-        hash,
-      },
-      duration: performance.now() - start,
+/** Resolves once the list has stopped growing. */
+function settledVoices(): Promise<SpeechSynthesisVoice[]> {
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const restart = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        speechSynthesis.removeEventListener?.("voiceschanged", restart);
+        resolve(speechSynthesis.getVoices());
+      }, QUIET_MS);
     };
-  } catch {
-    return null;
-  }
+    speechSynthesis.addEventListener?.("voiceschanged", restart);
+    speechSynthesis.getVoices(); // starts loading them
+    restart();
+  });
+}
+
+const hashVoices = (voices: SpeechSynthesisVoice[]) =>
+  sha256(voices.map((v) => `${v.name}:${v.lang}:${v.localService}`).sort().join("|"));
+
+export async function collectSpeech(): Promise<SpeechSignal | null> {
+  if (typeof speechSynthesis === "undefined") return null;
+  const voices = await settledVoices();
+  if (voices.length === 0) return null;
+  const local = voices.filter((voice) => voice.localService);
+  return {
+    voiceCount: voices.length,
+    remoteVoiceCount: voices.length - local.length,
+    defaultVoice: voices.find((voice) => voice.default)?.name ?? null,
+    hash: await hashVoices(voices),
+    localDigest: await hashVoices(local),
+  };
 }

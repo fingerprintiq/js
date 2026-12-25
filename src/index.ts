@@ -1,12 +1,14 @@
 import type { FingerprintIQConfig, IdentifyResponse, IdentifyPayload, IdentifyOptions, CacheConfig, AnalyticsEvent, TrackBatchOptions, TrackOptions, TrackResponse } from "./types";
-import { collectAllSignals } from "./collect";
-import { clearVisitorToken, readVisitorToken, writeVisitorToken } from "./visitor-token";
-import { primeBehaviorTracking } from "./signals/behaviorTracker";
+import { collectFast, collectLate, collectSlow, missingFrom, type CollectOptions, type SignalName } from "./collect";
+import { breathe, sleep, whenIdle } from "./schedule";
+import { ENOUGH_BEHAVIOR_MS, trackBehavior } from "./signals/behavior";
+import { readNetwork } from "./signals/network";
 import { initWalletListener, getDiscoveredAddresses, onWalletAddress } from "./signals/wallet-connect";
+import { fetchPastPageExit } from "./transport";
+import { clearVisitorToken, readVisitorToken, writeVisitorToken } from "./visitor-token";
 
 const DEFAULT_ENDPOINT = "https://fingerprintiq.com";
 const DEFAULT_TIMEOUT = 5_000;
-const CH_BOOTSTRAP_KEY = "__fiq_ua_ch_bootstrapped__";
 const WALLET_LINK_DEBOUNCE_MS = 300;
 
 /**
@@ -17,45 +19,13 @@ const WALLET_LINK_DEBOUNCE_MS = 300;
  */
 const inFlight = new Map<string, { options: string; response: Promise<IdentifyResponse> }>();
 
-/** Browsers allow 64 KB of unfinished keepalive bodies per page, shared by all scripts. */
-const MAX_KEEPALIVE_BYTES = 60 * 1024;
-/** A browser that refuses keepalive does so at once, before it sends anything. */
-const REFUSAL_WINDOW_MS = 50;
-/** Leaving the page also looks like a refusal. By now the page is gone, or `pagehide` has fired. */
-const LEAVING_CHECK_MS = 100;
-
-/**
- * fetch that the browser finishes even if the visitor leaves the page. Falls
- * back to a normal request when the browser refuses keepalive, for example
- * because other scripts used up the limit. A later failure is not retried: the
- * visit may have arrived, and would count twice.
- */
-async function fetchPastPageExit(url: string, init: RequestInit & { body: string }): Promise<Response> {
-  if (new TextEncoder().encode(init.body).length > MAX_KEEPALIVE_BYTES) return fetch(url, init);
-  const started = Date.now();
-  let leaving = false;
-  const onLeave = () => { leaving = true; };
-  globalThis.addEventListener?.("pagehide", onLeave);
-  try {
-    return await fetch(url, { ...init, keepalive: true });
-  } catch (error) {
-    if (Date.now() - started > REFUSAL_WINDOW_MS) throw error;
-    await new Promise((resolve) => setTimeout(resolve, LEAVING_CHECK_MS));
-    if (leaving || init.signal?.aborted) throw error;
-    return await fetch(url, init);
-  } finally {
-    globalThis.removeEventListener?.("pagehide", onLeave);
-  }
-}
-
 export default class FingerprintIQ {
   private readonly apiKey: string;
   private readonly endpoint: string;
   private readonly timeout: number;
-  private readonly detectWallets: boolean;
+  private readonly collect: CollectOptions;
   private readonly cache: CacheConfig | false;
   private readonly persistence: "none" | "storage";
-  private readonly detectDevTools: boolean;
 
   // Tracks the visitorId returned from the most recent identify() call.
   // Wallet-link auto-sync only runs once we have a visitor to attach to.
@@ -63,20 +33,17 @@ export default class FingerprintIQ {
   private walletLinkPending = new Set<string>();
   private walletLinkTimer: ReturnType<typeof setTimeout> | null = null;
   private walletAutoLinkUnsub: (() => void) | null = null;
-  private clientHintsBootstrapped = false;
-  private clientHintsBootstrapPromise: Promise<void> | null = null;
 
   constructor(config: FingerprintIQConfig) {
     if (!config.apiKey) throw new Error("apiKey is required");
     this.apiKey = config.apiKey;
     this.endpoint = (config.endpoint ?? DEFAULT_ENDPOINT).replace(/\/$/, "");
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
-    this.detectWallets = config.detectWallets ?? true;
+    this.collect = { detectWallets: config.detectWallets ?? true, detectDevTools: config.detectDevTools };
     this.cache = config.cache ?? false;
     this.persistence = config.persistence ?? "none";
-    this.detectDevTools = config.detectDevTools ?? false;
-    primeBehaviorTracking();
-    if (this.detectWallets) {
+    if (typeof window !== "undefined") trackBehavior();
+    if (this.collect.detectWallets) {
       initWalletListener();
       this.subscribeToWalletAddresses();
     }
@@ -123,51 +90,6 @@ export default class FingerprintIQ {
     }
   }
 
-  private async ensureClientHintsBootstrapped(): Promise<void> {
-    if (typeof navigator === "undefined") return;
-    if (this.clientHintsBootstrapped) return;
-    if (this.clientHintsBootstrapPromise) return this.clientHintsBootstrapPromise;
-
-    const nav = navigator as Navigator & { userAgentData?: unknown };
-    if (!nav.userAgentData) return;
-
-    try {
-      if (
-        typeof sessionStorage !== "undefined" &&
-        sessionStorage.getItem(CH_BOOTSTRAP_KEY) === "1"
-      ) {
-        this.clientHintsBootstrapped = true;
-        return;
-      }
-    } catch {
-      // Ignore storage failures and continue.
-    }
-
-    this.clientHintsBootstrapPromise = (async () => {
-      try {
-        await fetch(`${this.endpoint}/v1/bootstrap`, {
-          method: "GET",
-          credentials: "include",
-          keepalive: true,
-        });
-        this.clientHintsBootstrapped = true;
-        try {
-          if (typeof sessionStorage !== "undefined") {
-            sessionStorage.setItem(CH_BOOTSTRAP_KEY, "1");
-          }
-        } catch {
-          // Ignore storage failures; the optimization is best-effort.
-        }
-      } catch {
-        // Best-effort bootstrap only.
-      } finally {
-        this.clientHintsBootstrapPromise = null;
-      }
-    })();
-
-    return this.clientHintsBootstrapPromise;
-  }
-
   async identify(options?: IdentifyOptions): Promise<IdentifyResponse> {
     if (this.cache) {
       const cached = this.readCache();
@@ -175,7 +97,7 @@ export default class FingerprintIQ {
     }
 
     const lane = `${this.endpoint}|${this.apiKey}`;
-    const key = JSON.stringify([options?.tag, options?.linkedId, this.persistence]);
+    const key = JSON.stringify([options?.tag, options?.linkedId, options?.complete, this.persistence]);
     const running = inFlight.get(lane);
     if (running?.options === key) {
       const shared = await running.response;
@@ -207,55 +129,74 @@ export default class FingerprintIQ {
   }
 
   private async requestIdentify(options?: IdentifyOptions): Promise<IdentifyResponse> {
-    void this.ensureClientHintsBootstrapped();
-
-    const signals = await collectAllSignals({
-      detectWallets: this.detectWallets,
-      detectDevTools: this.detectDevTools,
-    });
-    const payload: IdentifyPayload = {
-      signals, timestamp: Date.now(),
-      url: typeof location !== "undefined" ? location.href : "",
-      referrer: typeof document !== "undefined" ? document.referrer : "",
-    };
-
-    const walletAddrs = getDiscoveredAddresses();
-    if (walletAddrs.length > 0) {
-      payload.walletAddresses = walletAddrs;
+    let signals = await collectFast(this.collect);
+    let pending = missingFrom(signals);
+    if (options?.complete) {
+      await collectSlow(breathe);
+      signals = { ...signals, ...collectLate(pending, this.collect) };
+      pending = [];
     }
 
-    if (options?.tag !== undefined) payload.tag = options.tag;
-    if (options?.linkedId !== undefined) payload.linkedId = options.linkedId;
+    const payload: IdentifyPayload = {
+      signals,
+      pending: pending.length > 0 ? pending : undefined,
+      timestamp: Date.now(),
+      url: typeof location !== "undefined" ? location.href : "",
+      referrer: typeof document !== "undefined" ? document.referrer : "",
+      tag: options?.tag,
+      linkedId: options?.linkedId,
+    };
+    const walletAddresses = getDiscoveredAddresses();
+    if (walletAddresses.length > 0) payload.walletAddresses = walletAddresses;
     if (this.persistence === "storage") {
       payload.persistence = true;
       const token = readVisitorToken(this.apiKey);
       if (token) payload.visitorToken = token;
     }
 
-    const effectiveTimeout = options?.timeout ?? this.timeout;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), effectiveTimeout);
+    const response = await this.post("/v1/identify", payload, options?.timeout);
+    if (!response.ok) {
+      const errorBody = await response.text();
+      throw new Error(`FingerprintIQ API error (${response.status}): ${errorBody || response.statusText}`);
+    }
+    const { followUp, ...result } = (await response.json()) as IdentifyResponse & { followUp?: string };
+    if (followUp) void this.sendFollowUp(followUp, pending).catch(() => {});
+    if (this.cache) this.writeCache(result);
+    if (this.persistence === "storage" && result.visitorToken) {
+      writeVisitorToken(this.apiKey, result.visitorToken);
+    }
+    this.remember(result);
+    return result;
+  }
 
+  /**
+   * The slow signals and a few seconds of behaviour, once and without a retry.
+   * If the visitor leaves first, what we have goes out at that moment.
+   */
+  private async sendFollowUp(followUp: string, pending: SignalName[]): Promise<void> {
+    const enoughBehavior = sleep(ENOUGH_BEHAVIOR_MS - trackBehavior().elapsedMs);
+    await new Promise<unknown>((resolve) => {
+      window.addEventListener("pagehide", resolve, { once: true });
+      void Promise.all([collectSlow(whenIdle), enoughBehavior]).then(resolve);
+    });
+    const signals = { ...collectLate(pending, this.collect), ...readNetwork(`${this.endpoint}/v1/identify`) };
+    await this.post("/v1/identify/follow-up", { followUp, signals });
+  }
+
+  private async post(path: string, body: object, timeout = this.timeout): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
-      const response = await fetchPastPageExit(`${this.endpoint}/v1/identify`, {
+      return await fetchPastPageExit(this.endpoint + path, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-API-Key": this.apiKey },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
         signal: controller.signal,
         credentials: "include",
       });
-      if (!response.ok) {
-        const errorBody = await response.text();
-        throw new Error(`FingerprintIQ API error (${response.status}): ${errorBody || response.statusText}`);
-      }
-      const result = (await response.json()) as IdentifyResponse;
-      if (this.cache) this.writeCache(result);
-      if (this.persistence === "storage" && result.visitorToken) {
-        writeVisitorToken(this.apiKey, result.visitorToken);
-      }
-      this.remember(result);
-      return result;
-    } finally { clearTimeout(timeoutId); }
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async track(type: string, options?: TrackOptions): Promise<TrackResponse> {
@@ -306,7 +247,8 @@ export default class FingerprintIQ {
   }
 
   private getCacheKey(): string {
-    return `__fiq_cache_${this.apiKey.slice(0, 8)}__`;
+    // The start is the same for every key.
+    return `__fiq_cache_${this.apiKey.slice(-8)}__`;
   }
 
   private readCache(): IdentifyResponse | null {
@@ -336,5 +278,5 @@ export default class FingerprintIQ {
   }
 }
 
-export type { FingerprintIQConfig, IdentifyOptions, CacheConfig, AnalyticsEvent, TrackOptions, TrackBatchOptions, TrackResponse, IdentifyResponse, IdentityResult, RuleDecision, Verdicts, IpLocation, SybilRisk, ClientSignals, CanvasSignal, WebGLSignal, WebGPUSignal, AudioSignal, FontSignal, WebRTCSignal, WasmTimingSignal, NavigatorSignal, MediaSignal, ScreenSignal, IntegritySignal, WalletSignal, StorageSignal, MathSignal, DOMRectSignal, HeadlessSignal, SpeechSignal, IntlSignal, TimezoneSignal, CssStyleSignal, CssFeatureSignal, ErrorSignal, WorkerScopeSignal, ResistanceSignal, SvgSignal, WindowFeaturesSignal, HtmlElementSignal, CodecSignal, StatusSignal, PlatformFeaturesSignal, UAClientHintsSignal, UAClientHintsBrand, CapabilityVectorSignal, GeometryVectorSignal, RuntimeVectorSignal, SensorCapabilitiesSignal, BehavioralRiskSignal, RootedSignal, FrameDepthSignal } from "./types";
+export type { FingerprintIQConfig, IdentifyOptions, CacheConfig, AnalyticsEvent, TrackOptions, TrackBatchOptions, TrackResponse, IdentifyResponse, IdentityResult, RuleDecision, SentinelAgent, AgentIdentity, AgentEvidence, AgentPurpose, Verdicts, IpLocation, SybilRisk, ClientSignals, CanvasSignal, WebGLSignal, WebGPUSignal, AudioSignal, FontSignal, WebRTCSignal, NavigatorSignal, ScreenSignal, IntegritySignal, WalletSignal, MathSignal, DOMRectSignal, HeadlessSignal, SpeechSignal, IntlSignal, TimezoneSignal, CssStyleSignal, WorkerScopeSignal, ResistanceSignal, SvgSignal, CodecSignal, PlatformFeaturesSignal, UAClientHintsSignal, UAClientHintsBrand, CapabilityVectorSignal, GeometryVectorSignal, RuntimeVectorSignal, NetworkSignal, BehavioralRiskSignal, IncognitoSignal, DevToolsSignal, VirtualizationSignal } from "./types";
 export { requestWalletConnection, getDiscoveredAddresses, onWalletAddress } from "./signals/wallet-connect";

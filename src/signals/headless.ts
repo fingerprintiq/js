@@ -1,99 +1,137 @@
-import type { HeadlessSignal, SignalResult } from "../types";
+import type { FrameWindow } from "../frame";
 
-interface AutomationWindowFields {
-  _phantom?: object;
-  _selenium?: object;
-  __nightmare?: object;
-  __playwright?: object;
-  __puppeteer?: object;
-  __pw_manual?: object;
-  __selenium_unwrapped?: object;
-  callPhantom?: object;
-  chrome?: object;
-  domAutomation?: object;
-  domAutomationController?: object;
+type Globals = Record<string, unknown> & { console: Console; Error: ErrorConstructor };
+
+const chromeMajor = () => Number(/Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? 0);
+/** Desktop Chrome and close relatives. Android, webviews and Edge lack some of the parts below by design. */
+const claimsDesktopChrome = () => chromeMajor() > 0 && !/Edg|Android|Mobile/.test(navigator.userAgent);
+/** In a sandboxed page we get no frame of our own. */
+const isPageItself = (frame: Globals) => (frame as unknown) === window;
+const isFirefox = () => navigator.userAgent.includes("Firefox/");
+
+/** JavaScript features and the Chrome version that brought them (MDN browser-compat-data). */
+const FEATURES: Array<[since: number, exists: (globals: any) => unknown]> = [
+  [92, (g) => g.Array.prototype.at],
+  [97, (g) => g.Array.prototype.findLast],
+  [110, (g) => g.Array.prototype.toSorted],
+  [117, (g) => g.Object.groupBy],
+  [122, (g) => g.Set.prototype.union],
+  [128, (g) => g.Promise.try],
+  [135, (g) => g.Float16Array],
+  [140, (g) => g.Uint8Array.fromBase64],
+  [145, (g) => g.Map.prototype.getOrInsert],
+  [153, (g) => g.Iterator.zip],
+];
+
+/** Ordinary builds stay within a few versions of the table, so one odd feature proves nothing. */
+function versionContradictsFeatures(frame: Globals): boolean {
+  const major = chromeMajor();
+  // The frame has no polyfills. The page may.
+  if (!major || isPageItself(frame)) return false;
+  const odd = FEATURES.filter(([since, exists]) => (exists(frame) ? major < since - 3 : major >= since + 10));
+  return odd.length >= 2;
 }
 
-interface AutomationDocumentFields {
-  $cdc_asdjflasutopfhvcZLmcfl_?: object;
-  __driver_evaluate?: object;
-  __webdriver_evaluate?: object;
+/**
+ * True when a debugger listens to the console: an automation tool, or open
+ * developer tools. Only then does the browser look inside a logged error.
+ */
+export function isDebuggerAttached(frame: Globals): boolean {
+  // Everything happens in the frame, so the page's console and Error stay as they are.
+  if (!chromeMajor() || isPageItself(frame)) return false;
+  const { console, Error } = frame;
+  let looked = false;
+  const look = () => {
+    looked = true;
+    return "";
+  };
+  const error = new Error("");
+  delete error.stack;
+  Object.setPrototypeOf(error, Object.create(Error.prototype, { stack: { get: look } }));
+  console.debug(error);
+  Error.prepareStackTrace = look;
+  console.debug(new Error(""));
+  return looked;
 }
 
-type NavigatorWithAutomationFields = Navigator & {
-  deviceMemory?: number;
-  webdriver?: boolean;
+const isElement = (value: unknown) => value instanceof Element;
+const hasGlobal = (pattern: RegExp) => Object.getOwnPropertyNames(window).some((name) => pattern.test(name));
+
+/**
+ * One line per tell. Each must stay silent in ordinary Chrome, Safari and Firefox.
+ * The server decides what a marker is worth.
+ */
+const MARKERS: Record<string, (win: Globals, frame: Globals) => unknown> = {
+  webdriver: () => navigator.webdriver,
+  headless_ua: () => navigator.userAgent.includes("HeadlessChrome"),
+
+  // Things that drivers leave on the page.
+  selenium: (win) => win._selenium ?? win.se_exportedFunctionSymbol,
+  selenium_unwrapped: (win) => win.__selenium_unwrapped,
+  chromedriver_cdc: () => hasGlobal(/^\$?cdc_\w+_/),
+  webdriver_evaluate: () => "__webdriver_evaluate" in document,
+  driver_evaluate: () => "__driver_evaluate" in document,
+  playwright: () => hasGlobal(/^__(playwright|pwInitScripts|pw_resume|pwClock)/),
+  playwright_manual: (win) => win.__pw_manual,
+  puppeteer: () => hasGlobal(/^(__)?puppeteer_/),
+  stagehand: () => hasGlobal(/^__stagehand/),
+  nodriver: (win) => isElement(win._d) && win.css instanceof CSSStyleSheet,
+  nightmare: (win) => win.__nightmare,
+  phantom: (win) => win.callPhantom ?? win._phantom,
+  dom_automation: (win) => win.domAutomation ?? win.domAutomationController,
+  // Whole ids only: a page with the heading "Claude Agent SDK" has the id claude-agent-sdk.
+  agent_claude: () => document.querySelector("#claude-agent-stop-container,#claude-agent-animation-styles"),
+  agent_stagehand: () => document.querySelector('[data-stagehand-mask],[data-stagehand-style],[id^="__v3_cursor_overlay"]'),
+
+  // Side effects of being driven.
+  cdp_attached: (_, frame) => isDebuggerAttached(frame),
+  emulated_viewport: () =>
+    innerWidth === screen.width &&
+    innerHeight === screen.height &&
+    outerHeight - innerHeight > 40 &&
+    !matchMedia("(display-mode: fullscreen)").matches,
+  emulated_screen: (_, frame) => !isFirefox() && (frame.screen as Screen).width !== screen.width,
+
+  // Parts of the claimed browser that are missing.
+  missing_chrome_object: (win) => claimsDesktopChrome() && !win.chrome,
+  chrome_without_widevine: () => widevineMissing,
+  chrome_version_mismatch: (_, frame) => versionContradictsFeatures(frame),
+  no_plugins: () => claimsDesktopChrome() && navigator.pdfViewerEnabled && navigator.plugins.length === 0,
+  no_languages: () => !navigator.languages?.length,
+  impossible_device_memory: () => {
+    const { deviceMemory } = navigator as Navigator & { deviceMemory?: number };
+    return deviceMemory !== undefined && !(deviceMemory > 0 && deviceMemory <= 256);
+  },
 };
 
-export async function collectHeadless(): Promise<SignalResult<HeadlessSignal>> {
-  const start = performance.now();
-  const markers: string[] = [];
-  const win = globalThis as typeof globalThis & AutomationWindowFields;
-  const nav = typeof navigator === "undefined"
-    ? undefined
-    : navigator as NavigatorWithAutomationFields;
-  const doc = typeof document === "undefined"
-    ? undefined
-    : document as Document & AutomationDocumentFields;
+let widevineMissing = false;
 
-  // WebDriver flag
-  if (nav?.webdriver === true) markers.push("webdriver");
+/**
+ * Google Chrome ships with Widevine. Automation starts it without component
+ * updates, which leaves it out. Other browsers may ask the visitor, so only
+ * Google Chrome is asked.
+ */
+export async function checkWidevine(): Promise<void> {
+  const { userAgentData } = navigator as Navigator & { userAgentData?: { brands: { brand: string }[]; mobile: boolean } };
+  if (!userAgentData?.brands.some(({ brand }) => brand === "Google Chrome") || userAgentData.mobile || !isSecureContext) return;
+  // Asking where a policy forbids it prints an error.
+  const { featurePolicy } = document as Document & { featurePolicy?: { allowsFeature: (name: string) => boolean } };
+  if (featurePolicy?.allowsFeature("encrypted-media") === false) return;
+  await navigator
+    .requestMediaKeySystemAccess("com.widevine.alpha", [
+      { initDataTypes: ["cenc"], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"', robustness: "SW_SECURE_CRYPTO" }] },
+    ])
+    .catch(({ name }) => {
+      widevineMissing = name === "NotSupportedError";
+    });
+}
 
-  // Selenium markers
-  if (win._selenium !== undefined) markers.push("selenium");
-  if (win.__selenium_unwrapped !== undefined) markers.push("selenium_unwrapped");
-  if (doc?.$cdc_asdjflasutopfhvcZLmcfl_ !== undefined) markers.push("chromedriver_cdc");
-  if (doc?.__webdriver_evaluate !== undefined) markers.push("webdriver_evaluate");
-  if (doc?.__driver_evaluate !== undefined) markers.push("driver_evaluate");
-
-  // Playwright markers
-  if (win.__playwright !== undefined) markers.push("playwright");
-  if (win.__pw_manual !== undefined) markers.push("playwright_manual");
-
-  // Puppeteer markers
-  if (win.__puppeteer !== undefined) markers.push("puppeteer");
-
-  // Nightmare.js
-  if (win.__nightmare !== undefined) markers.push("nightmare");
-
-  // PhantomJS
-  if (win.callPhantom !== undefined || win._phantom !== undefined) markers.push("phantom");
-
-  // Chrome-specific: real Chrome has window.chrome
-  const ua = (nav?.userAgent ?? "").toLowerCase();
-  // In-app webviews and Android Chrome lack window.chrome or plugins by design.
-  const claimsChrome = ua.includes("chrome") && !ua.includes("edg") && !/android|mobile/.test(ua);
-  if (claimsChrome && !win.chrome) markers.push("missing_chrome_object");
-
-  // HeadlessChrome in user agent
-  if (ua.includes("headlesschrome")) markers.push("headless_ua");
-
-  // Plugin count (real browsers usually have > 0 plugins)
-  if (nav?.plugins && nav.plugins.length === 0 && claimsChrome) {
-    markers.push("no_plugins");
-  }
-
-  // Languages empty (headless default)
-  if (nav && (!nav.languages || nav.languages.length === 0)) {
-    markers.push("no_languages");
-  }
-
-  // Impossible deviceMemory
-  const deviceMem = nav?.deviceMemory;
-  if (typeof deviceMem === "number" && (deviceMem <= 0 || deviceMem > 256)) {
-    markers.push("impossible_device_memory");
-  }
-
-  // DOM automation interfaces
-  if (win.domAutomation !== undefined || win.domAutomationController !== undefined) {
-    markers.push("dom_automation");
-  }
-
-  return {
-    value: {
-      isHeadless: markers.length >= 2,
-      markers,
-    },
-    duration: performance.now() - start,
-  };
+export function findMarkers(frame: FrameWindow): string[] {
+  return Object.keys(MARKERS).filter((name) => {
+    try {
+      return MARKERS[name]!(window as unknown as Globals, frame as unknown as Globals);
+    } catch {
+      return false;
+    }
+  });
 }

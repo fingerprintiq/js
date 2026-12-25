@@ -1,43 +1,14 @@
-import type { MathSignal, SignalResult } from "../types";
+import type { MathSignal } from "../types";
+import { sha256 } from "../hash";
 
-const MATH_TESTS: Array<() => number> = [
-  () => Math.acos(0.123456789),
-  () => Math.asin(0.123456789),
-  () => Math.atan(0.123456789),
-  () => Math.atan2(0.123456789, 0.987654321),
-  () => Math.cos(0.123456789),
-  () => Math.sin(0.123456789),
-  () => Math.tan(0.123456789),
-  () => Math.exp(0.123456789),
-  () => Math.log(0.123456789),
-  () => Math.sqrt(0.123456789),
-  () => Math.sinh(0.123456789),
-  () => Math.cosh(0.123456789),
-  () => Math.tanh(0.123456789),
-  () => Math.expm1(0.123456789),
-  () => Math.log1p(0.123456789),
-  () => Math.cbrt(0.123456789),
-  () => Math.hypot(0.123456789, 0.987654321),
-  () => Math.fround(0.123456789),
-  () => Math.clz32(0.123456789),
-  () => Math.log2(0.123456789),
-  () => Math.log10(0.123456789),
-];
+const X = 0.123456789;
+const Y = 0.987654321;
 
-export async function collectMath(): Promise<SignalResult<MathSignal>> {
-  const start = performance.now();
-  const values = MATH_TESTS.map((fn) => fn());
-
-  // Create a hash from the concatenated values
-  const hashInput = values.map((v) => v.toString()).join(",");
-  const data = new TextEncoder().encode(hashInput);
-  const hashBuffer = await crypto.subtle.digest("SHA-256", data);
-  const hash = Array.from(new Uint8Array(hashBuffer))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-
-  return {
-    value: { values, hash },
-    duration: performance.now() - start,
-  };
+export async function collectMath(): Promise<MathSignal> {
+  const values = [
+    Math.acos(X), Math.asin(X), Math.atan(X), Math.atan2(X, Y), Math.cos(X), Math.sin(X), Math.tan(X),
+    Math.exp(X), Math.log(X), Math.sqrt(X), Math.sinh(X), Math.cosh(X), Math.tanh(X), Math.expm1(X),
+    Math.log1p(X), Math.cbrt(X), Math.hypot(X, Y), Math.fround(X), Math.clz32(X), Math.log2(X), Math.log10(X),
+  ];
+  return { hash: await sha256(values.join(",")) };
 }

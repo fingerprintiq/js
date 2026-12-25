@@ -2,7 +2,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../../collect", () => ({ collectAllSignals: vi.fn().mockResolvedValue({}) }));
+vi.mock("../../collect", async (original) => ({ ...(await original<object>()), collectFast: async () => ({}) }));
 
 import { useFingerprintIQ } from "../../react";
 

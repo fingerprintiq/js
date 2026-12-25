@@ -1,56 +1,21 @@
-import type { IncognitoSignal, SignalResult } from "../types";
+import type { IncognitoSignal } from "../types";
 
-export async function collectIncognito(): Promise<SignalResult<IncognitoSignal>> {
-  const start = performance.now();
-  let isPrivate = false;
-  let method: string | null = null;
-
-  // Chromium private profiles usually expose a much smaller storage quota.
+/**
+ * Safari and Firefox give private windows no private file system. Chrome has no
+ * tell left, so there the answer is null: unknown.
+ */
+export async function collectIncognito(): Promise<IncognitoSignal | null> {
+  if ("userAgentData" in navigator || !navigator.storage?.getDirectory) return null;
   try {
-    if (navigator.storage && navigator.storage.estimate) {
-      const estimate = await navigator.storage.estimate();
-      if (estimate.quota && estimate.quota < 200 * 1024 * 1024) {
-        isPrivate = true;
-        method = "storage_quota";
-      }
-    }
-  } catch { /* ignore */ }
-
-  // Firefox private mode rejects indexedDB.databases().
-  if (!isPrivate) {
-    try {
-      const idb = globalThis.indexedDB as unknown as Record<string, unknown>;
-      if (typeof idb?.databases === "function") {
-        await (idb.databases as () => Promise<unknown>)();
-      }
-    } catch {
-      isPrivate = true;
-      method = "indexeddb_databases";
-    }
+    // Refused when the visitor blocks all cookies or the page is sandboxed. Then nothing works.
+    void localStorage.length;
+  } catch {
+    return null;
   }
-
-  // Safari private mode rejects webkitRequestFileSystem.
-  if (!isPrivate) {
-    try {
-      const win = globalThis as unknown as Record<string, unknown>;
-      if (typeof win.webkitRequestFileSystem === "function") {
-        await new Promise<void>((resolve, reject) => {
-          (win.webkitRequestFileSystem as Function)(
-            0,
-            1,
-            () => resolve(),
-            () => reject(new Error("filesystem_denied")),
-          );
-        });
-      }
-    } catch {
-      isPrivate = true;
-      method = "webkit_filesystem";
-    }
+  try {
+    await navigator.storage.getDirectory();
+    return { isPrivate: false, method: "file_system" };
+  } catch {
+    return { isPrivate: true, method: "file_system" };
   }
-
-  return {
-    value: { isPrivate, method },
-    duration: performance.now() - start,
-  };
 }

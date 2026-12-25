@@ -1,82 +1,64 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { collectCanvas } from "../../signals/canvas";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { alteredPixels, collectCanvas } from "../../signals/canvas";
 
-describe("collectCanvas", () => {
-  beforeEach(() => {
-    vi.restoreAllMocks();
+/** A canvas that remembers one-pixel fills. `read` can change what comes back. */
+function stubCanvas(read: (colour: number[]) => number[] = (colour) => colour, png = () => "data:png") {
+  const pixels = new Map<string, number[]>();
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get(target, key) {
+      if (key === "fillRect") {
+        return (x: number, y: number) => {
+          const match = /^rgb\((\d+),(\d+),(\d+)\)$/.exec(String(target.fillStyle));
+          if (match) pixels.set(`${x},${y}`, match.slice(1).map(Number));
+        };
+      }
+      if (key === "getImageData") {
+        return (_x: number, _y: number, width: number, height: number) => {
+          const data = new Uint8ClampedArray(width * height * 4);
+          for (const [at, colour] of pixels) {
+            const [x, y] = at.split(",").map(Number) as [number, number];
+            data.set(read(colour), (y * width + x) * 4);
+          }
+          return { data };
+        };
+      }
+      if (key === "createLinearGradient") return () => ({ addColorStop() {} });
+      return target[key as string] ?? (() => {});
+    },
+    set(target, key, value) {
+      target[key as string] = value;
+      return true;
+    },
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(png);
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("canvas", () => {
+  it("finds no noise when every colour comes back as painted", async () => {
+    stubCanvas();
+    expect(await collectCanvas(Promise.resolve())).toMatchObject({ noise: false, isFarbled: false });
   });
 
-  it("returns hash and farbling status when canvas is available", async () => {
-    const mockContext = {
-      fillStyle: "",
-      font: "",
-      textBaseline: "",
-      fillRect: vi.fn(),
-      fillText: vi.fn(),
-      beginPath: vi.fn(),
-      arc: vi.fn(),
-      fill: vi.fn(),
-      closePath: vi.fn(),
-      clearRect: vi.fn(),
-      globalCompositeOperation: "source-over",
-      createLinearGradient: vi.fn().mockReturnValue({ addColorStop: vi.fn() }),
-    };
-    const mockCanvas = {
-      getContext: vi.fn().mockReturnValue(mockContext),
-      toDataURL: vi.fn().mockReturnValue("data:image/png;base64,consistent-output"),
-      width: 300,
-      height: 150,
-    };
-    vi.spyOn(document, "createElement").mockReturnValue(mockCanvas as unknown as HTMLElement);
-
-    const result = await collectCanvas();
-    expect(result).not.toBeNull();
-    expect(result!.value.hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(result!.value.isFarbled).toBe(false);
-    expect(result!.duration).toBeGreaterThanOrEqual(0);
+  it("finds noise when one channel is off by one", async () => {
+    stubCanvas(([r, g, b]) => [r! ^ 1, g!, b!]);
+    expect(alteredPixels().altered).toBe(256);
+    expect(await collectCanvas(Promise.resolve())).toMatchObject({ noise: true, isFarbled: true });
   });
 
-  it("returns null when canvas context is unavailable", async () => {
-    const mockCanvas = {
-      getContext: vi.fn().mockReturnValue(null),
-      width: 300,
-      height: 150,
-    };
-    vi.spyOn(document, "createElement").mockReturnValue(mockCanvas as unknown as HTMLElement);
-
-    const result = await collectCanvas();
-    expect(result).toBeNull();
+  it("finds noise when the same canvas exports two different images", async () => {
+    let n = 0;
+    stubCanvas(undefined, () => `data:png,${n++}`);
+    expect((await collectCanvas(Promise.resolve()))?.noise).toBe(true);
   });
 
-  it("detects farbling when multiple renders differ", async () => {
-    let callCount = 0;
-    const mockContext = {
-      fillStyle: "",
-      font: "",
-      textBaseline: "",
-      fillRect: vi.fn(),
-      fillText: vi.fn(),
-      beginPath: vi.fn(),
-      arc: vi.fn(),
-      fill: vi.fn(),
-      closePath: vi.fn(),
-      clearRect: vi.fn(),
-      globalCompositeOperation: "source-over",
-      createLinearGradient: vi.fn().mockReturnValue({ addColorStop: vi.fn() }),
-    };
-    const mockCanvas = {
-      getContext: vi.fn().mockReturnValue(mockContext),
-      toDataURL: vi.fn().mockImplementation(() => {
-        callCount++;
-        return `data:image/png;base64,output-${callCount}`;
-      }),
-      width: 300,
-      height: 150,
-    };
-    vi.spyOn(document, "createElement").mockReturnValue(mockCanvas as unknown as HTMLElement);
-
-    const result = await collectCanvas();
-    expect(result).not.toBeNull();
-    expect(result!.value.isFarbled).toBe(true);
+  it("hashes the image and the pixels separately", async () => {
+    stubCanvas();
+    const signal = await collectCanvas(Promise.resolve());
+    expect(signal?.hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(signal?.pixelHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(signal?.pixelHash).not.toBe(signal?.hash);
   });
 });

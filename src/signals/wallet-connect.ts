@@ -1,136 +1,98 @@
 import type { WalletConnection } from "../types";
 
-const discoveredAddresses = new Set<string>();
-const connections: WalletConnection[] = [];
-let listening = false;
-
 type AddressListener = (address: string, connection: WalletConnection) => void;
+
+interface EvmProvider {
+  selectedAddress?: string | null;
+  on?: (event: "accountsChanged", handler: (accounts: unknown[]) => void) => void;
+}
+
+interface SolanaProvider {
+  isConnected?: boolean;
+  publicKey?: { toBase58?: () => string };
+  on?: (event: "connect", handler: () => void) => void;
+}
+
+const connections = new Map<string, WalletConnection>();
 const addressListeners = new Set<AddressListener>();
+/** Names of the wallets that announced themselves (EIP-6963). */
+const announced = new Set<string>();
+/** Wallets announce themselves again on every request, so remember who we already listen to. */
+const followed = new WeakSet<object>();
+let listening = false;
 
 export function onWalletAddress(listener: AddressListener): () => void {
   addressListeners.add(listener);
   return () => addressListeners.delete(listener);
 }
 
-function normalizeAddress(addr: string): string {
-  return addr.toLowerCase();
-}
+/** EVM addresses mean the same in any case. Solana addresses do not. */
+const normalizeAddress = (address: string) => (address.startsWith("0x") ? address.toLowerCase() : address);
 
-function addConnection(address: string, chain: "evm" | "solana", provider: string, method: WalletConnection["method"]) {
-  const norm = normalizeAddress(address);
-  if (discoveredAddresses.has(norm)) return;
-  discoveredAddresses.add(norm);
-  const connection: WalletConnection = { address: norm, chain, provider, method };
-  connections.push(connection);
+function addConnection(rawAddress: string, chain: "evm" | "solana", provider: string, method: WalletConnection["method"]) {
+  const address = normalizeAddress(rawAddress);
+  if (connections.has(address)) return;
+  const connection: WalletConnection = { address, chain, provider, method };
+  connections.set(address, connection);
   for (const listener of addressListeners) {
     try {
-      listener(norm, connection);
-    } catch {
-      /* swallow listener errors so one bad subscriber can't break detection */
-    }
+      listener(address, connection);
+    } catch { /* one bad subscriber must not break detection */ }
   }
 }
 
+/** Note the address of a wallet that is already connected. Reads a property, so no dialog opens. */
+function readSolanaAddress(provider: SolanaProvider | undefined, name: string, method: WalletConnection["method"]) {
+  try {
+    const address = provider?.publicKey?.toBase58?.();
+    if (address) addConnection(address, "solana", name, method);
+  } catch { /* locked wallet */ }
+}
+
+function follow(provider: EvmProvider | undefined, name: string) {
+  if (!provider?.on || followed.has(provider)) return;
+  followed.add(provider);
+  provider.on("accountsChanged", (accounts) => {
+    for (const address of accounts) {
+      if (typeof address === "string" && address.startsWith("0x")) addConnection(address, "evm", name, "listener");
+    }
+  });
+}
+
 /**
- * Check for already-connected wallets using passive property checks only.
- * We NEVER call ethereum.request() or any RPC method here — that can
- * trigger wallet extension popups. We only read properties that are
- * already exposed on the provider object.
+ * Notice wallets and addresses without asking for anything: we read properties
+ * and listen to events, and never call a wallet method that could open a dialog.
  */
-function checkPreConnected() {
-  const g = globalThis as Record<string, unknown>;
+export function initWalletListener() {
+  if (typeof window === "undefined" || listening) return;
+  listening = true;
+  const { ethereum, solana, phantom } = globalThis as {
+    ethereum?: EvmProvider;
+    solana?: SolanaProvider;
+    phantom?: { solana?: SolanaProvider };
+  };
 
-  // Solana wallets expose .publicKey when already connected
-  const solana = g["solana"] as { publicKey?: { toBase58?: () => string }; isConnected?: boolean } | undefined;
-  if (solana?.isConnected && solana?.publicKey?.toBase58) {
-    try {
-      const addr = solana.publicKey.toBase58();
-      if (addr) addConnection(addr, "solana", "solana", "pre-connected");
-    } catch { /* silent */ }
-  }
-
-  const phantom = g["phantom"] as { solana?: typeof solana } | undefined;
-  if (phantom?.solana?.isConnected && phantom?.solana?.publicKey?.toBase58) {
-    try {
-      const addr = phantom.solana.publicKey.toBase58();
-      if (addr) addConnection(addr, "solana", "Phantom", "pre-connected");
-    } catch { /* silent */ }
-  }
-
-  // EVM: check if ethereum.selectedAddress is already set (no RPC needed)
-  const ethereum = g["ethereum"] as { selectedAddress?: string | null } | undefined;
-  if (ethereum?.selectedAddress && typeof ethereum.selectedAddress === "string" && ethereum.selectedAddress.startsWith("0x")) {
+  if (solana?.isConnected) readSolanaAddress(solana, "solana", "pre-connected");
+  if (phantom?.solana?.isConnected) readSolanaAddress(phantom.solana, "Phantom", "pre-connected");
+  if (typeof ethereum?.selectedAddress === "string" && ethereum.selectedAddress.startsWith("0x")) {
     addConnection(ethereum.selectedAddress, "evm", "ethereum", "pre-connected");
   }
+
+  follow(ethereum, "ethereum");
+  solana?.on?.("connect", () => readSolanaAddress(solana, "solana", "listener"));
+  window.addEventListener("eip6963:announceProvider", (event) => {
+    const { info, provider } = (event as CustomEvent<{ info?: { name?: string }; provider?: EvmProvider }>).detail ?? {};
+    if (info?.name) announced.add(info.name);
+    follow(provider, info?.name ?? "unknown");
+  });
 }
 
-/**
- * Attach passive event listeners for wallet connections.
- * We listen for accountsChanged events (fired by the extension itself
- * when the user connects via the extension UI or a dapp connector).
- * We NEVER initiate RPC calls.
- */
-function attachListeners() {
-  if (listening) return;
-  listening = true;
-  const g = globalThis as Record<string, unknown>;
-
-  const ethereum = g["ethereum"] as { on?: (event: string, cb: (accounts: string[]) => void) => void } | undefined;
-  if (ethereum?.on) {
-    ethereum.on("accountsChanged", (accounts: string[]) => {
-      for (const addr of accounts) {
-        if (typeof addr === "string" && addr.startsWith("0x")) {
-          addConnection(addr, "evm", "ethereum", "listener");
-        }
-      }
-    });
-  }
-
-  // Listen for EIP-6963 provider announcements — passive only, no RPC calls
-  if (typeof window !== "undefined") {
-    window.addEventListener("eip6963:announceProvider", (event: Event) => {
-      const e = event as Event & { detail?: { info?: { name?: string }; provider?: { on?: (event: string, cb: (accounts: string[]) => void) => void } } };
-      const provider = e.detail?.provider;
-      const name = e.detail?.info?.name ?? "unknown";
-
-      // Only attach event listeners — never call request() methods
-      if (provider?.on) {
-        provider.on("accountsChanged", (accounts: string[]) => {
-          for (const addr of accounts) {
-            if (typeof addr === "string" && addr.startsWith("0x")) {
-              addConnection(addr, "evm", name, "listener");
-            }
-          }
-        });
-      }
-    });
-  }
-
-  const solana = g["solana"] as { on?: (event: string, cb: () => void) => void; publicKey?: { toBase58?: () => string } } | undefined;
-  if (solana?.on) {
-    solana.on("connect", () => {
-      if (solana?.publicKey?.toBase58) {
-        try {
-          const addr = solana.publicKey.toBase58();
-          if (addr) addConnection(addr, "solana", "solana", "listener");
-        } catch { /* silent */ }
-      }
-    });
-  }
-}
-
-export function initWalletListener() {
-  if (typeof window === "undefined") return;
-  checkPreConnected();
-  attachListeners();
+export function announcedWallets(): string[] {
+  return [...announced];
 }
 
 export function getDiscoveredAddresses(): string[] {
-  return Array.from(discoveredAddresses);
-}
-
-export function getWalletConnections(): WalletConnection[] {
-  return [...connections];
+  return [...connections.keys()];
 }
 
 /**

@@ -1,48 +1,46 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectAudio } from "../../signals/audio";
 
-describe("collectAudio", () => {
-  beforeEach(() => { vi.restoreAllMocks(); });
+/** The server takes this value for "audio is untouched", so it must never change. */
+const SILENT = "54520d6219a14c024305e8b37aa2ebdb8f870b8120d6d5b0c313452c9fd22888";
 
-  it("returns audio fingerprint data", async () => {
-    const mockChannelData = new Float32Array(4500);
-    for (let i = 0; i < 4500; i++) mockChannelData[i] = Math.sin(i * 0.01) * 0.5;
+function stubAudio(samples: (i: number) => number) {
+  const node = () => ({ connect() {}, start() {}, frequency: {}, threshold: {}, knee: {}, ratio: {}, attack: {}, release: {} });
+  vi.stubGlobal("OfflineAudioContext", class {
+    destination = {};
+    createOscillator = node;
+    createDynamicsCompressor = node;
+    startRendering = async () => ({ getChannelData: () => Float32Array.from({ length: 4500 }, (_, i) => samples(i)) });
+  });
+}
+const sound = (i: number) => (i < 264 ? 0 : Math.sin(i));
 
-    const mockRenderedBuffer = {
-      getChannelData: vi.fn().mockReturnValue(mockChannelData),
-    };
-    const mockOscillator = {
-      type: "triangle" as OscillatorType, frequency: { value: 10000 },
-      connect: vi.fn(), start: vi.fn(), stop: vi.fn(), disconnect: vi.fn(),
-    };
-    const mockCompressor = {
-      threshold: { value: -50 }, knee: { value: 40 }, ratio: { value: 12 },
-      attack: { value: 0 }, release: { value: 0.25 },
-      connect: vi.fn(), disconnect: vi.fn(),
-    };
-    const mockAudioCtx = {
-      state: "running", sampleRate: 48000,
-      destination: { maxChannelCount: 6 },
-      createOscillator: vi.fn().mockReturnValue(mockOscillator),
-      createDynamicsCompressor: vi.fn().mockReturnValue(mockCompressor),
-      startRendering: vi.fn().mockResolvedValue(mockRenderedBuffer),
-      close: vi.fn().mockResolvedValue(undefined),
-    };
-    vi.stubGlobal("OfflineAudioContext", vi.fn().mockImplementation(() => mockAudioCtx));
+afterEach(() => vi.unstubAllGlobals());
 
-    const result = await collectAudio();
-    expect(mockAudioCtx.startRendering).toHaveBeenCalled();
-    expect(mockRenderedBuffer.getChannelData).toHaveBeenCalledWith(0);
-    expect(result).not.toBeNull();
-    expect(result!.value.hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(result!.value.sampleRate).toBe(48000);
-    expect(result!.value.maxChannelCount).toBe(6);
+describe("audio", () => {
+  it("keeps the hash older SDKs sent, which covers only silence", async () => {
+    stubAudio(sound);
+    expect((await collectAudio())?.hash).toBe(SILENT);
   });
 
-  it("returns null when AudioContext is unavailable", async () => {
+  it("tells devices apart by the part that has sound", async () => {
+    stubAudio(sound);
+    const one = await collectAudio();
+    stubAudio((i) => sound(i) * 1.0001);
+    const other = await collectAudio();
+    expect(other?.hash).toBe(one?.hash);
+    expect(other?.digest).not.toBe(one?.digest);
+  });
+
+  it("reports noise in samples that must be silent", async () => {
+    stubAudio(sound);
+    expect((await collectAudio())?.noise).toBe(false);
+    stubAudio((i) => sound(i) + 1e-9);
+    expect((await collectAudio())?.noise).toBe(true);
+  });
+
+  it("is missing where the browser has no audio", async () => {
     vi.stubGlobal("OfflineAudioContext", undefined);
-    vi.stubGlobal("webkitOfflineAudioContext", undefined);
-    const result = await collectAudio();
-    expect(result).toBeNull();
+    expect(await collectAudio()).toBeNull();
   });
 });

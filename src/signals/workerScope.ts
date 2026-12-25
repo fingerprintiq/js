@@ -1,134 +1,77 @@
-import type { SignalResult, WorkerScopeSignal } from "../types";
+import type { WebGLSignal, WorkerScopeSignal } from "../types";
+import { sleep } from "../schedule";
 
+const REPLY_LIMIT_MS = 1000;
+
+/** Runs in the worker, so it must not use anything from this file. */
 const WORKER_SCRIPT = `
-self.onmessage = function() {
-  var nav = {
-    hardwareConcurrency: self.navigator.hardwareConcurrency || 0,
-    platform: self.navigator.platform || '',
-    languages: Array.from(self.navigator.languages || []),
-    userAgent: self.navigator.userAgent || ''
-  };
-
-  var webgl = null;
-  try {
-    var canvas = new OffscreenCanvas(1, 1);
-    var gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
-    if (gl) {
-      var ext = gl.getExtension('WEBGL_debug_renderer_info');
-      if (ext) {
-        webgl = {
-          renderer: gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '',
-          vendor: gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) || ''
-        };
-      }
-    }
-  } catch(e) {}
-
-  self.postMessage({ nav: nav, webgl: webgl });
-};
+const { hardwareConcurrency, platform, languages, userAgent } = navigator;
+const facts = { hardwareConcurrency, platform, language: (languages || [])[0], userAgent };
+facts.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+try {
+  const gl = new OffscreenCanvas(1, 1).getContext("webgl");
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  facts.webglRenderer = gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
+  facts.webglVendor = gl.getParameter(info.UNMASKED_VENDOR_WEBGL);
+} catch {}
+postMessage(facts);
 `;
 
-export async function collectWorkerScope(): Promise<SignalResult<WorkerScopeSignal> | null> {
-  const start = performance.now();
+interface TrustedTypes {
+  createPolicy: (name: string, rules: { createScriptURL: (url: string) => string }) => { createScriptURL: (url: string) => string };
+}
+
+/** Sites that enforce Trusted Types must allow the policy name "fingerprintiq". */
+function trusted(url: string): string {
+  const { trustedTypes } = globalThis as { trustedTypes?: TrustedTypes };
+  return trustedTypes?.createPolicy("fingerprintiq", { createScriptURL: (value) => value }).createScriptURL(url) ?? url;
+}
+
+async function askWorker(): Promise<Record<string, unknown> | null> {
+  const url = URL.createObjectURL(new Blob([WORKER_SCRIPT], { type: "application/javascript" }));
+  let worker: Worker | undefined;
   try {
-    if (typeof Worker === "undefined") return null;
-
-    const blob = new Blob([WORKER_SCRIPT], { type: "application/javascript" });
-    const url = URL.createObjectURL(blob);
-
-    const workerData = await new Promise<{ nav: WorkerScopeSignal["workerNavigator"]; webgl: WorkerScopeSignal["workerWebGL"] } | null>((resolve) => {
-      let worker: Worker;
-      const timeout = setTimeout(() => {
-        try { worker.terminate(); } catch { /* ignore */ }
-        URL.revokeObjectURL(url);
+    worker = new Worker(trusted(url));
+    const reply = new Promise<Record<string, unknown> | null>((resolve) => {
+      worker!.onmessage = (event) => resolve(event.data);
+      worker!.onerror = (event) => {
+        event.preventDefault();
         resolve(null);
-      }, 1200);
-
-      try {
-        worker = new Worker(url);
-        worker.onmessage = (e: MessageEvent) => {
-          clearTimeout(timeout);
-          worker.terminate();
-          URL.revokeObjectURL(url);
-          resolve(e.data);
-        };
-        worker.onerror = () => {
-          clearTimeout(timeout);
-          URL.revokeObjectURL(url);
-          resolve(null);
-        };
-        worker.postMessage(null);
-      } catch {
-        clearTimeout(timeout);
-        URL.revokeObjectURL(url);
-        resolve(null);
-      }
+      };
     });
-
-    const workerNavigator = workerData?.nav ?? null;
-    const workerWebGL = workerData?.webgl ?? null;
-
-    // Compare against main-thread navigator
-    const mismatches: string[] = [];
-    if (workerNavigator) {
-      if (workerNavigator.hardwareConcurrency !== navigator.hardwareConcurrency) {
-        mismatches.push("hardwareConcurrency");
-      }
-      if (workerNavigator.platform !== navigator.platform) {
-        mismatches.push("platform");
-      }
-      if (workerNavigator.userAgent !== navigator.userAgent) {
-        mismatches.push("userAgent");
-      }
-      const mainLangs = navigator.languages?.join(",") ?? "";
-      const workerLangs = workerNavigator.languages?.join(",") ?? "";
-      if (mainLangs !== workerLangs) {
-        mismatches.push("languages");
-      }
-    }
-
-    // Compare main-thread WebGL renderer/vendor when both contexts expose them.
-    if (workerWebGL) {
-      try {
-        const canvas = document.createElement("canvas");
-        const gl = canvas.getContext("webgl") as WebGLRenderingContext | null;
-        const debugInfo = gl?.getExtension("WEBGL_debug_renderer_info");
-        if (gl && debugInfo) {
-          const mainRenderer = String(
-            gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) ?? "",
-          );
-          const mainVendor = String(
-            gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) ?? "",
-          );
-          if (
-            workerWebGL.renderer &&
-            mainRenderer &&
-            workerWebGL.renderer !== mainRenderer
-          ) {
-            mismatches.push("webglRenderer");
-          }
-          if (
-            workerWebGL.vendor &&
-            mainVendor &&
-            workerWebGL.vendor !== mainVendor
-          ) {
-            mismatches.push("webglVendor");
-          }
-        }
-      } catch {
-        // Ignore WebGL compare failures; worker navigator mismatches are still useful.
-      }
-    }
-
-    return {
-      value: {
-        workerNavigator,
-        workerWebGL,
-        mismatches,
-      },
-      duration: performance.now() - start,
-    };
-  } catch {
-    return null;
+    return await Promise.race([reply, sleep(REPLY_LIMIT_MS).then(() => null)]);
+  } finally {
+    worker?.terminate();
+    URL.revokeObjectURL(url);
   }
+}
+
+/** Tools that fake a device often forget that workers have a navigator too. */
+export async function collectWorkerScope(
+  webgl: () => Promise<WebGLSignal | null>,
+): Promise<WorkerScopeSignal | null> {
+  const facts = await askWorker();
+  if (!facts) return null;
+  const graphics = await webgl();
+  const { hardwareConcurrency, platform, languages, userAgent, maxTouchPoints } = navigator;
+  const page: Record<string, unknown> = {
+    hardwareConcurrency,
+    platform,
+    userAgent,
+    // Only the first: Chrome gives workers a shorter list.
+    language: languages?.[0],
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    webglRenderer: graphics?.renderer,
+    webglVendor: graphics?.vendor,
+  };
+  // An iPad that asks for desktop sites calls itself a Mac on the page only.
+  const isDesktopModeIpad = platform === "MacIntel" && maxTouchPoints > 1 && /^iP/.test(String(facts.platform));
+  const names = Object.keys(page).filter(
+    (name) => page[name] && facts[name] && page[name] !== facts[name] && !(name === "platform" && isDesktopModeIpad),
+  );
+  return {
+    // The name the server already knows.
+    mismatches: names.map((name) => (name === "language" ? "languages" : name)),
+    workerNavigator: Object.fromEntries(names.map((name) => [name, String(facts[name])])),
+  };
 }

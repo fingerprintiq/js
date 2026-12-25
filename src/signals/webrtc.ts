@@ -1,49 +1,30 @@
-import type { SignalResult, WebRTCSignal } from "../types";
-import { sha256 } from "../hash";
+import type { WebRTCSignal } from "../types";
 
-const LOCAL_IP_REGEX = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/;
-const PRIVATE_IP_REGEX = /^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)/;
-const CANDIDATE_TYPE_REGEX = /typ\s+(\w+)/;
+const GATHERING_LIMIT_MS = 1200;
 
-export async function collectWebRTC(): Promise<SignalResult<WebRTCSignal> | null> {
-  const start = performance.now();
+export async function collectWebRTC(): Promise<WebRTCSignal | null> {
+  if (typeof RTCPeerConnection === "undefined") return null;
+  const connection = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }] });
+  const candidates: string[] = [];
   try {
-    if (typeof RTCPeerConnection === "undefined") return null;
-
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
-    pc.createDataChannel("");
-
-    const candidates: string[] = [];
-    const localIps: string[] = [];
-    const candidateTypes: Set<string> = new Set();
-
-    const gatheringComplete = new Promise<void>((resolve) => {
-      const timeout = setTimeout(() => resolve(), 1200);
-      pc.onicecandidate = (event) => {
-        if (!event.candidate) { clearTimeout(timeout); resolve(); return; }
-        const candidateStr = event.candidate.candidate;
-        candidates.push(candidateStr);
-        const typeMatch = candidateStr.match(CANDIDATE_TYPE_REGEX);
-        if (typeMatch?.[1]) candidateTypes.add(typeMatch[1]);
-        const ipMatch = candidateStr.match(LOCAL_IP_REGEX);
-        if (ipMatch?.[1] && PRIVATE_IP_REGEX.test(ipMatch[1])) localIps.push(ipMatch[1]);
+    connection.createDataChannel("");
+    const gathered = new Promise<void>((resolve) => {
+      setTimeout(resolve, GATHERING_LIMIT_MS);
+      connection.onicecandidate = ({ candidate }) => {
+        if (candidate) candidates.push(candidate.candidate);
+        else resolve();
       };
     });
-
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await gatheringComplete;
-    pc.close();
-
-    let localIpHash: string | null = null;
-    if (localIps.length > 0) {
-      const prefix = localIps[0]!.split(".").slice(0, 3).join(".");
-      localIpHash = await sha256(prefix);
-    }
-
-    return {
-      value: { localIpHash, candidateCount: candidates.length, candidateTypes: Array.from(candidateTypes), multipleNics: localIps.length > 1 },
-      duration: performance.now() - start,
-    };
-  } catch { return null; }
+    await connection.setLocalDescription(await connection.createOffer());
+    await gathered;
+  } finally {
+    connection.close();
+  }
+  // "candidate:1 1 udp 1677729535 203.0.113.7 50000 typ srflx ..."
+  const fields = candidates.filter(Boolean).map((candidate) => candidate.split(" "));
+  return {
+    candidateCount: candidates.length,
+    candidateTypes: [...new Set(fields.map((field) => field[7]!))],
+    publicAddresses: [...new Set(fields.filter((field) => field[7] === "srflx").map((field) => field[4]!))],
+  };
 }

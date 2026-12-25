@@ -1,100 +1,55 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { collectWorkerScope } from "../../signals/workerScope";
+import type { WebGLSignal } from "../../types";
 
-// jsdom lacks the blob URL APIs used by the worker probe.
-if (!URL.createObjectURL) {
-  URL.createObjectURL = () => "blob:mock";
-}
-if (!URL.revokeObjectURL) {
-  URL.revokeObjectURL = () => {};
-}
+const PAGE = { hardwareConcurrency: 8, platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)", languages: ["en-US", "en"], maxTouchPoints: 0 };
+const graphics = async () => ({ renderer: "Apple M1", vendor: "Apple" }) as WebGLSignal;
+let reply: Record<string, unknown> | "error";
 
-describe("collectWorkerScope", () => {
-  beforeEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it("returns null when Worker is unavailable", async () => {
-    const origWorker = (globalThis as Record<string, unknown>).Worker;
-    delete (globalThis as Record<string, unknown>).Worker;
-    const result = await collectWorkerScope();
-    expect(result).toBeNull();
-    if (origWorker) (globalThis as Record<string, unknown>).Worker = origWorker;
-  });
-
-  it("returns expected shape when Worker is available", async () => {
-    const mockWorkerData = {
-      nav: {
-        hardwareConcurrency: 4,
-        platform: "Win32",
-        languages: ["en-US", "en"],
-        userAgent: "Mozilla/5.0",
-      },
-      webgl: { renderer: "ANGLE", vendor: "Google Inc." },
-    };
-
-    class MockWorker {
-      onmessage: ((e: MessageEvent) => void) | null = null;
-      onerror: ((e: ErrorEvent) => void) | null = null;
-      postMessage(_: unknown) {
-        setTimeout(() => {
-          if (this.onmessage) {
-            this.onmessage({ data: mockWorkerData } as MessageEvent);
-          }
-        }, 0);
-      }
-      terminate() {}
+beforeEach(() => {
+  for (const [name, value] of Object.entries(PAGE)) Object.defineProperty(navigator, name, { configurable: true, value });
+  vi.stubGlobal("URL", { createObjectURL: () => "blob:x", revokeObjectURL() {} });
+  vi.stubGlobal("Worker", class {
+    onmessage?: (event: object) => void;
+    onerror?: (event: object) => void;
+    constructor() {
+      queueMicrotask(() => (reply === "error" ? this.onerror?.({ preventDefault() {} }) : this.onmessage?.({ data: reply })));
     }
+    terminate() {}
+  });
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  reply = { hardwareConcurrency: 8, platform: "MacIntel", userAgent: PAGE.userAgent, language: "en-US", timezone, webglRenderer: "Apple M1", webglVendor: "Apple" };
+});
+afterEach(() => {
+  Object.keys(PAGE).forEach((name) => Reflect.deleteProperty(navigator, name));
+  vi.unstubAllGlobals();
+});
 
-    (globalThis as Record<string, unknown>).Worker = MockWorker;
-
-    vi.spyOn(navigator, "hardwareConcurrency", "get").mockReturnValue(4);
-    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0");
-    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US", "en"]);
-
-    const result = await collectWorkerScope();
-    expect(result).not.toBeNull();
-    expect(result!.value.workerNavigator).not.toBeNull();
-    expect(result!.value.workerNavigator!.hardwareConcurrency).toBe(4);
-    expect(result!.value.workerWebGL).not.toBeNull();
-    expect(result!.value.mismatches).toEqual([]);
-    expect(result!.duration).toBeGreaterThanOrEqual(0);
+describe("worker", () => {
+  it("agrees with the page in an ordinary browser", async () => {
+    expect(await collectWorkerScope(graphics)).toEqual({ mismatches: [], workerNavigator: {} });
   });
 
-  it("detects mismatches between worker and main thread", async () => {
-    const mockWorkerData = {
-      nav: {
-        hardwareConcurrency: 8, // different from main thread (4)
-        platform: "Win32",
-        languages: ["en-US"],
-        userAgent: "Mozilla/5.0",
-      },
-      webgl: null,
-    };
+  it("reports what a tool forgot to fake", async () => {
+    Object.assign(reply, { platform: "Linux x86_64", language: "de" });
+    expect(await collectWorkerScope(graphics)).toEqual({
+      mismatches: ["platform", "languages"], workerNavigator: { platform: "Linux x86_64", language: "de" },
+    });
+  });
 
-    class MockWorker {
-      onmessage: ((e: MessageEvent) => void) | null = null;
-      onerror: ((e: ErrorEvent) => void) | null = null;
-      postMessage(_: unknown) {
-        setTimeout(() => {
-          if (this.onmessage) {
-            this.onmessage({ data: mockWorkerData } as MessageEvent);
-          }
-        }, 0);
-      }
-      terminate() {}
-    }
+  it("knows that an iPad asking for desktop sites calls itself a Mac on the page only", async () => {
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+    Object.assign(reply, { platform: "iPad" });
+    expect((await collectWorkerScope(graphics))?.mismatches).toEqual([]);
+  });
 
-    (globalThis as Record<string, unknown>).Worker = MockWorker;
+  it("does not compare what the worker cannot see", async () => {
+    Object.assign(reply, { webglRenderer: undefined, webglVendor: undefined });
+    expect((await collectWorkerScope(graphics))?.mismatches).toEqual([]);
+  });
 
-    vi.spyOn(navigator, "hardwareConcurrency", "get").mockReturnValue(4);
-    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0");
-    vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
-
-    const result = await collectWorkerScope();
-    expect(result).not.toBeNull();
-    expect(result!.value.mismatches).toContain("hardwareConcurrency");
+  it("is missing when the site forbids workers", async () => {
+    reply = "error";
+    expect(await collectWorkerScope(graphics)).toBeNull();
   });
 });

@@ -1,105 +1,56 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../signals/canvas", () => ({ collectCanvas: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/webgl", () => ({ collectWebGL: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/webgpu", () => ({ collectWebGPU: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/audio", () => ({ collectAudio: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/fonts", () => ({ collectFonts: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/webrtc", () => ({ collectWebRTC: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/wasm", () => ({ collectWasmTiming: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/navigator", () => ({ collectNavigator: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/media", () => ({ collectMedia: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/screen", () => ({ collectScreen: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/integrity", () => ({ collectIntegrity: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/wallets", () => ({ collectWallets: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/storage", () => ({ collectStorage: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/math", () => ({ collectMath: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/domrect", () => ({ collectDOMRect: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/headless", () => ({ collectHeadless: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/speech", () => ({ collectSpeech: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/intl", () => ({ collectIntl: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/timezone", () => ({ collectTimezone: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/cssStyle", () => ({ collectCssStyle: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/cssFeatures", () => ({ collectCssFeatures: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/errors", () => ({ collectErrors: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/workerScope", () => ({ collectWorkerScope: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/resistance", () => ({ collectResistance: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/svg", () => ({ collectSvg: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/windowFeatures", () => ({ collectWindowFeatures: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/htmlElement", () => ({ collectHtmlElement: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/codecs", () => ({ collectCodecs: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/status", () => ({ collectStatus: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/platformFeatures", () => ({ collectPlatformFeatures: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/uaClientHints", () => ({ collectUaClientHints: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/capabilityVector", () => ({ collectCapabilityVector: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/geometryVector", () => ({ collectGeometryVector: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/runtimeVector", () => ({ collectRuntimeVector: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/sensorCapabilities", () => ({ collectSensorCapabilities: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/behavioralRisk", () => ({ collectBehavioralRisk: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/incognito", () => ({ collectIncognito: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/devTools", () => ({ collectDevTools: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/virtualization", () => ({ collectVirtualization: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/rooted", () => ({ collectRooted: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/frameDepth", () => ({ collectFrameDepth: vi.fn().mockResolvedValue(null) }));
-vi.mock("../signals/behaviorTracker", () => ({ primeBehaviorTracking: vi.fn() }));
+vi.mock("../signals/integrity", () => ({ collectIntegrity: () => ({ tamperedApis: [], workerMismatch: false, lieScore: 0 }) }));
+vi.mock("../signals/workerScope", () => ({ collectWorkerScope: async () => ({ mismatches: ["userAgent"], workerNavigator: { userAgent: "x" } }) }));
+vi.mock("../signals/canvas", () => ({ collectCanvas: vi.fn(async () => ({ hash: "c" })) }));
+vi.mock("../signals/math", () => ({ collectMath: () => { throw new Error("blocked"); } }));
+vi.mock("../signals/webrtc", () => ({ collectWebRTC: async () => ({ candidateCount: 1, candidateTypes: ["srflx"], publicAddresses: ["203.0.113.7"] }) }));
 
-import { collectAllSignals } from "../collect";
-import { collectIntegrity } from "../signals/integrity";
-import { collectWorkerScope } from "../signals/workerScope";
+import { collectFast, collectLate, collectSlow, missingFrom } from "../collect";
+import { collectCanvas } from "../signals/canvas";
 
-describe("collectAllSignals", () => {
-  it("returns an object with all 41 signal keys", async () => {
-    const result = await collectAllSignals({ detectWallets: true });
+const options = { detectWallets: false };
+/** The server needs these to recognise a visitor or a tool. */
+const FIRST = [
+  "navigator", "screen", "timezone", "webgl", "math", "cssStyle", "uaClientHints", "resistance",
+  "headless", "workerScope", "integrity", "canvas",
+];
 
-    const expectedKeys = [
-      "canvas", "webgl", "webgpu", "audio", "fonts", "webrtc", "wasmTiming",
-      "navigator", "media", "screen", "integrity", "wallets", "storage",
-      "math", "domRect", "headless",
-      "speech", "intl", "timezone", "cssStyle", "cssFeatures", "error", "workerScope", "resistance",
-      "svg", "windowFeatures", "htmlElement", "codec", "status", "platformFeatures",
-      "uaClientHints", "capabilityVector", "geometryVector", "runtimeVector",
-      "sensorCapabilities", "behavioralRisk",
-      "incognito", "devTools", "virtualization", "rooted", "frameDepth",
-    ];
-
-    for (const key of expectedKeys) {
-      expect(key in result, `Missing key: ${key}`).toBe(true);
-    }
-
-    expect(Object.keys(result).length).toBe(41);
+describe("collection", () => {
+  it("has everything that decides the visitor ID in the first request, even what a browser blocks", async () => {
+    const first = await collectFast(options);
+    expect(Object.keys(first)).toEqual(expect.arrayContaining(FIRST));
+    expect(first.math).toBeNull();
+    expect(first.canvas?.value.hash).toBe("c");
   });
 
-  it("all signals return null when mocked", async () => {
-    const result = await collectAllSignals({ detectWallets: true });
-    for (const value of Object.values(result)) {
-      expect(value).toBeNull();
-    }
+  it("names the slow signals that are still to come", async () => {
+    expect(missingFrom(await collectFast(options)).sort()).toEqual([
+      "behavioralRisk", "codec", "fonts", "incognito", "intl", "speech", "webgpu", "webrtc",
+    ]);
   });
 
-  it("skips wallet detection when disabled", async () => {
-    const result = await collectAllSignals({ detectWallets: false });
-    expect(result.wallets).toBeNull();
+  it("marks the page as altered when the worker disagrees", async () => {
+    expect((await collectFast(options)).integrity?.value.workerMismatch).toBe(true);
   });
 
-  it("propagates worker mismatches into integrity signal", async () => {
-    vi.mocked(collectIntegrity).mockResolvedValueOnce({
-      value: {
-        tamperedApis: [],
-        workerMismatch: false,
-        lieScore: 0,
-      },
-      duration: 1,
-    });
-    vi.mocked(collectWorkerScope).mockResolvedValueOnce({
-      value: {
-        workerNavigator: null,
-        workerWebGL: null,
-        mismatches: ["userAgent"],
-      },
-      duration: 1,
-    });
-
-    const result = await collectAllSignals({ detectWallets: false });
-    expect(result.integrity?.value.workerMismatch).toBe(true);
+  it("asks about wallets only when told to", async () => {
+    expect(await collectFast(options)).not.toHaveProperty("wallets");
+    expect(await collectFast({ detectWallets: true })).toHaveProperty("wallets.value.count", 0);
   });
+
+  it("does not repeat costly work", async () => {
+    vi.mocked(collectCanvas).mockClear();
+    await collectFast(options);
+    expect(collectCanvas).not.toHaveBeenCalled();
+  });
+
+  it("gives the late signals that are ready, with a new look for automation", async () => {
+    const pending = missingFrom(await collectFast(options));
+    expect(Object.keys(collectLate(pending, options)).sort()).toEqual(["behavioralRisk", "headless"]);
+    await collectSlow(async () => {});
+    expect(Object.keys(collectLate(pending, options)).sort()).toEqual([...pending, "headless"].sort());
+    expect(collectLate(pending, options).webrtc?.value.publicAddresses).toEqual(["203.0.113.7"]);
+    expect(missingFrom(await collectFast(options))).toEqual(["behavioralRisk"]);
+  }, 10_000);
 });

@@ -1,27 +1,29 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { collectIntegrity } from "../../signals/integrity";
 
-describe("collectIntegrity", () => {
-  beforeEach(() => { vi.restoreAllMocks(); });
+const undo: Array<() => void> = [];
+function replace<T extends object>(owner: T, name: keyof T & string, value: unknown) {
+  const original = Object.getOwnPropertyDescriptor(owner, name)!;
+  Object.defineProperty(owner, name, { ...original, value });
+  undo.push(() => Object.defineProperty(owner, name, original));
+}
+afterEach(() => undo.splice(0).forEach((restore) => restore()));
 
-  it("returns tamperedApis array, workerMismatch boolean, and lieScore", async () => {
-    const result = await collectIntegrity();
-    expect(result).not.toBeNull();
-    expect(Array.isArray(result.value.tamperedApis)).toBe(true);
-    expect(typeof result.value.workerMismatch).toBe("boolean");
-    expect(typeof result.value.lieScore).toBe("number");
-    expect(result.value.lieScore).toBeGreaterThanOrEqual(0);
-    expect(result.value.lieScore).toBeLessThanOrEqual(10);
+/** jsdom's own functions are plain JavaScript, so only the built-in ones can be judged here. */
+const tampered = () => collectIntegrity(window as never).tamperedApis.filter((name) => /^(Date|Intl)/.test(name));
+
+describe("integrity", () => {
+  it("accepts built-in functions", () => {
+    expect(tampered()).toEqual([]);
   });
 
-  it("does not throw when APIs are unavailable", async () => {
-    const result = await collectIntegrity();
-    expect(result.duration).toBeGreaterThanOrEqual(0);
+  it("finds a replaced function", () => {
+    replace(Date.prototype, "getTimezoneOffset", function getTimezoneOffset() { return 0; });
+    expect(tampered()).toEqual(["Date.getTimezoneOffset"]);
   });
 
-  it("checks Function.prototype.toString itself", async () => {
-    const result = await collectIntegrity();
-    // In a clean test env, toString should not be flagged
-    expect(result.value.tamperedApis).not.toContain("Function.prototype.toString");
+  it("finds a Proxy, although it prints native code", () => {
+    replace(Intl.DateTimeFormat.prototype, "resolvedOptions", new Proxy(Intl.DateTimeFormat.prototype.resolvedOptions, {}));
+    expect(tampered()).toEqual(["Intl.DateTimeFormat.resolvedOptions"]);
   });
 });

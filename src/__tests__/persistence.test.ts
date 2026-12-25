@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../collect", () => ({ collectAllSignals: vi.fn().mockResolvedValue({}) }));
+vi.mock("../collect", async (original) => ({ ...(await original<object>()), collectFast: async () => ({}) }));
 
 import FingerprintIQ from "../index";
 
@@ -78,7 +78,7 @@ describe("calls made at the same time", () => {
   });
 
   it("still lets the second try when the first fails", async () => {
-    vi.mocked(fetch).mockImplementationOnce(async () => new Response("{}")); // client hints or first identify
+    vi.mocked(fetch).mockImplementationOnce(async () => new Response("{}"));
     const fiq = new FingerprintIQ({ apiKey: KEY });
     await fiq.identify().catch(() => {});
     await expect(fiq.identify()).resolves.toMatchObject({ visitorId: "iq_1" });

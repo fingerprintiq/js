@@ -1,4 +1,5 @@
-import type { SignalResult, FontSignal } from "../types";
+import type { FontSignal } from "../types";
+import { withFrame } from "../frame";
 
 const TEST_FONTS = [
   "Arial", "Arial Black", "Calibri", "Cambria", "Comic Sans MS", "Consolas",
@@ -15,45 +16,34 @@ const TEST_FONTS = [
   "Yu Gothic", "Meiryo", "Apple SD Gothic Neo", "Nanum Gothic",
   "Arabic Typesetting", "Nirmala UI", "Mangal",
 ];
+/** A font cannot be as wide as both, so two are enough. */
+const FALLBACKS = ["monospace", "serif"];
+const BATCH = 16;
 
-const BASE_FONTS = ["monospace", "sans-serif", "serif"] as const;
-const TEST_STRING = "mmmmmmmmmmlli1WWWWW";
-const TEST_SIZE = "72px";
-
-function measureWidth(fontFamily: string): number {
-  const span = document.createElement("span");
-  span.style.position = "absolute";
-  span.style.left = "-9999px";
-  span.style.fontSize = TEST_SIZE;
-  span.style.fontFamily = fontFamily;
-  span.style.letterSpacing = "normal";
-  span.textContent = TEST_STRING;
-  document.body.appendChild(span);
-  const width = span.getBoundingClientRect().width;
-  span.remove();
-  return width;
+/** Lay out all families at once, then read all widths: one layout per call. */
+function measureWidths(families: string[]): number[] {
+  return withFrame(({ document: { body }, document }) => {
+    const spans = families.map((family) => {
+      const span = document.createElement("span");
+      span.style.cssText = "position:absolute;white-space:nowrap;font-size:72px";
+      span.style.fontFamily = family;
+      span.textContent = "mmmmmmmmmmlli1WWWWW";
+      return span;
+    });
+    body.append(...spans);
+    return spans.map((span) => span.getBoundingClientRect().width);
+  });
 }
 
-export async function collectFonts(): Promise<SignalResult<FontSignal> | null> {
-  const start = performance.now();
-  try {
-    const baseWidths = BASE_FONTS.map((f) => measureWidth(f));
-    const detected: string[] = [];
-
-    for (const font of TEST_FONTS) {
-      for (let i = 0; i < BASE_FONTS.length; i++) {
-        const testWidth = measureWidth(`'${font}', ${BASE_FONTS[i]}`);
-        if (testWidth !== baseWidths[i]) {
-          detected.push(font);
-          break;
-        }
-      }
-    }
-
-    const allSameWidth = detected.length === 0 && TEST_FONTS.length > 10;
-    const allDetected = detected.length === TEST_FONTS.length;
-    const isSpoofed = allSameWidth || allDetected;
-
-    return { value: { detected, count: detected.length, isSpoofed }, duration: performance.now() - start };
-  } catch { return null; }
+/** Looking up a font that is not installed is slow, so the page gets a turn after each batch. */
+export async function collectFonts(pause: () => Promise<void>): Promise<FontSignal> {
+  const plain = measureWidths(FALLBACKS);
+  const detected: string[] = [];
+  for (let i = 0; i < TEST_FONTS.length; i += BATCH) {
+    await pause();
+    const batch = TEST_FONTS.slice(i, i + BATCH);
+    const widths = measureWidths(batch.flatMap((font) => FALLBACKS.map((fallback) => `'${font}',${fallback}`)));
+    detected.push(...batch.filter((_, f) => plain.some((width, k) => widths[f * FALLBACKS.length + k] !== width)));
+  }
+  return { detected, count: detected.length };
 }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const collect = vi.hoisted(() => vi.fn());
-vi.mock("../collect", () => ({ collectAllSignals: collect }));
+vi.mock("../collect", async (original) => ({ ...(await original<object>()), collectFast: collect }));
 
 import FingerprintIQ from "../index";
 

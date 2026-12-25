@@ -12,7 +12,7 @@ export interface FingerprintIQConfig {
    * Default "none": no identifier is stored.
    */
   persistence?: "none" | "storage";
-  /** Probe for open developer tools. Writes to the browser console. Default false. */
+  /** Report open developer tools as a signal of their own. Default false. */
   detectDevTools?: boolean;
 }
 
@@ -20,6 +20,8 @@ export interface IdentifyOptions {
   tag?: unknown;
   linkedId?: string;
   timeout?: number;
+  /** Wait for every signal and send them in one request. Takes a second or more. */
+  complete?: boolean;
 }
 
 export interface AnalyticsEvent {
@@ -62,53 +64,55 @@ export interface SignalResult<T = unknown> {
 }
 
 export interface CanvasSignal {
+  /** SHA-256 of the exported PNG. Firefox writes a per-session chunk into it. */
   hash: string;
+  /** SHA-256 of the pixels themselves, the same in every session. */
+  pixelHash: string;
+  /** Known colors came back changed: something alters canvas output on purpose. */
+  noise: boolean;
+  /** Same as `noise`. Older SDKs guessed it from the browser version. */
   isFarbled: boolean;
 }
 
 export interface WebGLSignal {
   renderer: string;
   vendor: string;
-  extensions: string[];
-  params: Record<string, number>;
-  gpuTimingMs: number | null;
   isSoftwareRenderer: boolean;
+  /** Range and precision of each shader number format. Phones differ here, desktops do not. */
+  precision: string;
+  /** SHA-256 of the extensions, limits and precision. */
+  digest: string;
 }
 
 export interface WebGPUSignal {
   available: boolean;
   vendor: string;
   architecture: string;
-  device: string;
-  description: string;
+  /** Sorted, because browsers list them in changing order. */
   features: string[];
 }
 
 export interface AudioSignal {
+  /** Covers only the silence before the sound starts, so it is the same on every untouched browser. */
   hash: string;
-  sampleRate: number;
-  maxChannelCount: number;
-  isSuspended: boolean;
+  /** SHA-256 of the samples that contain sound. */
+  digest: string;
+  /** Samples that must be silent are not: something adds noise to audio. */
+  noise: boolean;
 }
 
 export interface FontSignal {
   detected: string[];
   count: number;
-  isSpoofed: boolean;
 }
 
 export interface WebRTCSignal {
-  localIpHash: string | null;
   candidateCount: number;
   candidateTypes: string[];
-  multipleNics: boolean;
+  /** Addresses the STUN server saw. Behind a proxy they can differ from the request's. */
+  publicAddresses: string[];
   /** Added by the server in place of the address: is the browser on the network the request came from? */
   publicNetwork?: "same" | "elsewhere";
-}
-
-export interface WasmTimingSignal {
-  medianMs: number;
-  stddevMs: number;
 }
 
 export interface NavigatorSignal {
@@ -117,28 +121,6 @@ export interface NavigatorSignal {
   maxTouchPoints: number;
   languages: string[];
   platform: string;
-  cookieEnabled: boolean;
-  doNotTrack: string | null;
-  keyboardLayout: string | null;
-  connectionType: string | null;
-  hasBluetooth: boolean;
-  hasUsb: boolean;
-  hasHid: boolean;
-  hasSerial: boolean;
-  hasWakeLock: boolean;
-  hasGpu: boolean;
-  bluetoothAvailable: boolean | null;
-}
-
-export interface MediaSignal {
-  colorScheme: string;
-  contrast: string;
-  forcedColors: boolean;
-  pointer: string;
-  hover: string;
-  displayMode: string;
-  reducedMotion: boolean;
-  colorGamut: string;
 }
 
 export interface ScreenSignal {
@@ -146,9 +128,12 @@ export interface ScreenSignal {
   height: number;
   availWidth: number;
   availHeight: number;
+  availLeft: number;
+  availTop: number;
   colorDepth: number;
   pixelRatio: number;
-  isFirefoxRfp: boolean;
+  /** Screen size that page zoom and rotation do not change, such as "982x1512". */
+  panel: string;
 }
 
 export interface IntegritySignal {
@@ -163,26 +148,14 @@ export interface WalletSignal {
   evmProviders: string[];
   solanaProviders: string[];
   multipleWallets: boolean;
-  versions: Record<string, string>;
-}
-
-export interface StorageSignal {
-  localStorage: boolean;
-  sessionStorage: boolean;
-  indexedDb: boolean;
-  cookie: boolean;
-  survivingMechanisms: string[];
 }
 
 export interface MathSignal {
-  values: number[];
   hash: string;
 }
 
 export interface DOMRectSignal {
   hash: string;
-  emojiHash: string;
-  rectCount: number;
 }
 
 export interface HeadlessSignal {
@@ -192,27 +165,23 @@ export interface HeadlessSignal {
 
 export interface SpeechSignal {
   voiceCount: number;
-  localVoices: string[];
   remoteVoiceCount: number;
   defaultVoice: string | null;
+  /** All voices, once the browser has stopped adding to the list. */
   hash: string;
+  /** Voices installed on the device. Remote ones come and go with the network. */
+  localDigest: string;
 }
 
 export interface IntlSignal {
   locales: string[];
-  formattedNumber: string;
-  formattedRelativeTime: string;
-  formattedList: string;
-  localeSpoofed: boolean;
   hash: string;
 }
 
 export interface TimezoneSignal {
   reported: string;
-  computed: string | null;
-  offsetHistorical: number;
+  /** The clock runs on another offset than the reported zone has today. */
   isSpoofed: boolean;
-  hash: string;
 }
 
 export interface CssStyleSignal {
@@ -222,68 +191,27 @@ export interface CssStyleSignal {
   hash: string;
 }
 
-export interface CssFeatureSignal {
-  features: Record<string, boolean>;
-  supportedCount: number;
-  hash: string;
-}
-
-export interface ErrorSignal {
-  messages: string[];
-  hash: string;
-}
-
 export interface WorkerScopeSignal {
-  workerNavigator: {
-    hardwareConcurrency: number;
-    platform: string;
-    languages: string[];
-    userAgent: string;
-  } | null;
-  workerWebGL: { renderer: string; vendor: string } | null;
+  /** What a worker says about the device that the page contradicts. */
   mismatches: string[];
+  /** The worker's own value for each mismatch, and nothing else. */
+  workerNavigator: Record<string, string>;
 }
 
 export interface ResistanceSignal {
+  /** "brave", "tor", "firefox-rfp" or null. */
   browser: string | null;
-  extensions: string[];
-  timerPrecisionMs: number;
 }
 
 export interface SvgSignal {
   hash: string;
-  textLengths: number[];
-}
-
-export interface WindowFeaturesSignal {
-  propertyCount: number;
-  webkitCount: number;
-  mozCount: number;
-  litterKeys: string[];
-  hash: string;
-}
-
-export interface HtmlElementSignal {
-  propertyCount: number;
-  hash: string;
 }
 
 export interface CodecSignal {
-  matrix: Record<string, { canPlay: string; mediaSource: boolean; mediaRecorder: boolean }>;
   hash: string;
 }
 
-export interface StatusSignal {
-  timingResolution: number;
-  maxStackSize: number;
-  storageQuotaMB: number | null;
-  battery: { charging: boolean; level: number } | null;
-  heapLimit: number | null;
-}
-
 export interface PlatformFeaturesSignal {
-  features: Record<string, boolean>;
-  estimatedPlatform: string;
   hash: string;
 }
 
@@ -308,78 +236,31 @@ export interface UAClientHintsSignal {
 }
 
 export interface CapabilityVectorSignal {
-  pdfViewerEnabled: boolean | null;
-  globalPrivacyControl: boolean | null;
-  hasPdfPlugin: boolean;
-  pluginCount: number | null;
-  hasWebGPU: boolean;
-  hasVirtualKeyboard: boolean;
-  hasSpeechSynthesis: boolean;
-  hasSpeechRecognition: boolean;
-  hasMediaCapabilities: boolean;
-  hasKeyboardLayoutApi: boolean;
-  hasBluetooth: boolean;
-  hasUsb: boolean;
-  hasHid: boolean;
-  hasSerial: boolean;
-  hasHighEntropyUaHints: boolean;
   suspiciousFlags: string[];
   hash: string;
 }
 
 export interface GeometryVectorSignal {
-  screen: {
-    width: number;
-    height: number;
-    availWidth: number;
-    availHeight: number;
-  };
   window: {
     innerWidth: number;
     innerHeight: number;
     outerWidth: number;
     outerHeight: number;
-    devicePixelRatio: number;
   };
-  visualViewport: {
-    width: number;
-    height: number;
-    scale: number;
-    offsetLeft: number;
-    offsetTop: number;
-  } | null;
-  orientation: {
-    type: string | null;
-    angle: number | null;
-  };
-  chromeInsetX: number | null;
-  chromeInsetY: number | null;
+  /** Sizes no real window has. */
   suspiciousFlags: string[];
-  hash: string;
 }
 
 export interface RuntimeVectorSignal {
-  hardwareConcurrency: number;
-  deviceMemory: number | null;
-  timingResolutionMs: number | null;
-  maxStackSize: number | null;
-  storageQuotaMB: number | null;
-  jsHeapUsedMB: number | null;
-  jsHeapTotalMB: number | null;
-  jsHeapLimitMB: number | null;
-  networkRttMs: number | null;
-  downlinkMbps: number | null;
-  saveData: boolean | null;
   suspiciousFlags: string[];
-  hash: string;
 }
 
-export interface SensorCapabilitiesSignal {
-  apis: Record<string, boolean>;
-  permissionStates: Record<string, string | null>;
-  policyBlocked: string[];
-  availableCount: number;
-  hash: string;
+export interface NetworkSignal {
+  /** Time to open the connection to our API, TLS included. 0 when it was open already. */
+  connectMs: number;
+  tlsMs: number;
+  /** From the first request byte to the first response byte. */
+  requestMs: number;
 }
 
 export interface BehavioralRiskSignal {
@@ -390,19 +271,22 @@ export interface BehavioralRiskSignal {
   pointerDirectionChanges: number;
   pointerStraightness: number | null;
   clickCount: number;
+  /** Mouse button down and up within 5 ms. */
+  shortClickCount: number;
+  /** Mouse clicks more than 100 px from the last one with fewer than 3 moves between. */
+  jumpClickCount: number;
   scrollEventCount: number;
-  scrollBurstCount: number;
   keyEventCount: number;
+  /** Key down and up within 3 ms. */
+  shortKeyCount: number;
   inputEventCount: number;
-  focusTransitions: number;
-  blurTransitions: number;
-  visibilityTransitions: number;
+  /** Single characters that arrived with no key press. */
+  keylessInputCount: number;
   meanPointerIntervalMs: number | null;
   meanKeyIntervalMs: number | null;
   classification: "insufficient_data" | "low_interaction" | "human_like" | "synthetic_like";
   riskScore: number;
   reasons: string[];
-  hash: string;
 }
 
 export interface IncognitoSignal {
@@ -422,20 +306,6 @@ export interface VirtualizationSignal {
   confidence: "low" | "medium" | "high";
 }
 
-export interface RootedSignal {
-  detected: boolean;
-  confidence: "low" | "medium";
-  indicators: string[];
-}
-
-export interface FrameDepthSignal {
-  isFramed: boolean;
-  depth: number;
-  topAccessible: boolean;
-  crossOriginBoundary: boolean;
-  hash: string;
-}
-
 export interface ClientSignals {
   canvas: SignalResult<CanvasSignal> | null;
   webgl: SignalResult<WebGLSignal> | null;
@@ -443,41 +313,36 @@ export interface ClientSignals {
   audio: SignalResult<AudioSignal> | null;
   fonts: SignalResult<FontSignal> | null;
   webrtc: SignalResult<WebRTCSignal> | null;
-  wasmTiming: SignalResult<WasmTimingSignal> | null;
   navigator: SignalResult<NavigatorSignal> | null;
-  media: SignalResult<MediaSignal> | null;
   screen: SignalResult<ScreenSignal> | null;
   integrity: SignalResult<IntegritySignal> | null;
   wallets: SignalResult<WalletSignal> | null;
-  storage: SignalResult<StorageSignal> | null;
   math: SignalResult<MathSignal> | null;
   domRect: SignalResult<DOMRectSignal> | null;
+  svg: SignalResult<SvgSignal> | null;
   headless: SignalResult<HeadlessSignal> | null;
   speech: SignalResult<SpeechSignal> | null;
   intl: SignalResult<IntlSignal> | null;
   timezone: SignalResult<TimezoneSignal> | null;
   cssStyle: SignalResult<CssStyleSignal> | null;
-  cssFeatures: SignalResult<CssFeatureSignal> | null;
-  error: SignalResult<ErrorSignal> | null;
   workerScope: SignalResult<WorkerScopeSignal> | null;
   resistance: SignalResult<ResistanceSignal> | null;
-  svg: SignalResult<SvgSignal> | null;
-  windowFeatures: SignalResult<WindowFeaturesSignal> | null;
-  htmlElement: SignalResult<HtmlElementSignal> | null;
   codec: SignalResult<CodecSignal> | null;
-  status: SignalResult<StatusSignal> | null;
   platformFeatures: SignalResult<PlatformFeaturesSignal> | null;
   uaClientHints: SignalResult<UAClientHintsSignal> | null;
   capabilityVector: SignalResult<CapabilityVectorSignal> | null;
   geometryVector: SignalResult<GeometryVectorSignal> | null;
   runtimeVector: SignalResult<RuntimeVectorSignal> | null;
-  sensorCapabilities: SignalResult<SensorCapabilitiesSignal> | null;
   behavioralRisk: SignalResult<BehavioralRiskSignal> | null;
   incognito: SignalResult<IncognitoSignal> | null;
   devTools: SignalResult<DevToolsSignal> | null;
   virtualization: SignalResult<VirtualizationSignal> | null;
-  rooted: SignalResult<RootedSignal> | null;
-  frameDepth: SignalResult<FrameDepthSignal> | null;
+  network: SignalResult<NetworkSignal> | null;
+}
+
+/** Versions before 0.7 still send this. */
+export interface ClientSignals {
+  sensorCapabilities?: SignalResult<{ digest: string }> | null;
 }
 
 export interface Verdicts {
@@ -542,6 +407,50 @@ export interface RuleDecision {
   reasons: string[];
 }
 
+export type AgentPurpose = "training" | "search" | "user_action" | "preview" | "seo" | "ads" | "framework" | "sdk" | "cli";
+
+/**
+ * - signed: a valid signature from the agent's operator.
+ * - ip_verified: the operator publishes the caller's address for this agent.
+ * - declared: only the request says so.
+ * - contradicted: a signature or the operator's own address list disproves it.
+ */
+export type AgentIdentity = "signed" | "ip_verified" | "declared" | "contradicted";
+
+export interface AgentEvidence {
+  /** The known agent that the user agent names. */
+  userAgent: string | null;
+  signature: {
+    result: "verified" | "invalid" | "unverified";
+    /** Host that publishes the key. */
+    signatureAgent: string | null;
+    tag: string | null;
+    nonce: "first_use" | "reused" | "not_checked" | "none";
+  } | null;
+  /** Null when the operator publishes no list, or the caller's address is not known. */
+  ip: { result: "match" | "no_match" | "ruled_out" | "unavailable"; source: string } | null;
+}
+
+export interface SentinelAgent {
+  name: string;
+  operator: string;
+  /** Null for a signed agent we have no record of. */
+  purpose: AgentPurpose | null;
+  /** True only with proof. A user agent alone is never proof. */
+  verified: boolean;
+  verification: "signature" | "ip_range" | null;
+  /** A signature or the operator's own address list disproves the claim. */
+  contradicted: boolean;
+  /** Why the agent is not verified. Null when it is. */
+  reason: string | null;
+  /** The answer in one word. */
+  identity?: AgentIdentity;
+  /** `identity` and `reason` in one plain sentence. */
+  summary?: string;
+  /** What was checked, and what each check said. */
+  evidence?: AgentEvidence;
+}
+
 export interface IdentifyResponse {
   requestId: string;
   visitorId: string;
@@ -558,6 +467,8 @@ export interface IdentifyResponse {
   riskFactors: string[];
   /** What your dashboard rules decided. Null when none matched. */
   decision?: RuleDecision | null;
+  /** The AI agent or crawler behind the visit, and how sure that is. Null for people. */
+  agent?: SentinelAgent | null;
   verdicts: Verdicts;
   ip: string;
   ipLocation: IpLocation;
@@ -574,7 +485,9 @@ export interface IdentifyResponse {
 }
 
 export interface IdentifyPayload {
-  signals: ClientSignals;
+  signals: Partial<ClientSignals>;
+  /** Signals that follow in a second request, if the server asks for them. */
+  pending?: string[];
   timestamp: number;
   url: string;
   referrer: string;

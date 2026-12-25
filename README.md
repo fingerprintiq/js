@@ -5,7 +5,7 @@
 [![bundle size](https://img.shields.io/bundlephobia/minzip/@fingerprintiq/js)](https://bundlephobia.com/package/@fingerprintiq/js)
 [![license](https://img.shields.io/npm/l/@fingerprintiq/js.svg)](./LICENSE)
 
-Know who is on your page: a returning visitor, a new one, or a bot. The SDK reads 41 browser signals, our edge adds what it sees of the connection, and you get a visitor ID with verdicts.
+Know who is on your page: a returning visitor, a new one, or a bot. The SDK reads 31 browser signals, our edge adds what it sees of the connection, and you get a visitor ID with verdicts.
 
 - **Docs**: [docs.fingerprintiq.com](https://docs.fingerprintiq.com)
 - **SDK reference**: [docs.fingerprintiq.com/sdk/javascript](https://docs.fingerprintiq.com/sdk/javascript)
@@ -82,20 +82,9 @@ const { result, loading, error } = useFingerprintIQ({ apiKey: 'fiq_live_...' });
 
 Each subpath auto-calls `identify()` on mount. Pass `manual: true` to skip and call `identify()` yourself when ready.
 
-## Signals Collected
+## What it reads
 
-- Canvas 2D, WebGL, WebGPU
-- AudioContext timing
-- Font enumeration (650+ fonts)
-- WASM CPU microarchitecture
-- Navigator deep mining
-- CSS media queries
-- Screen & display
-- Prototype lie detection
-- Wallet extension detection (MetaMask, Phantom, etc.) — passive, never triggers popups
-- Storage availability
-- WebRTC
-- And more...
+Canvas, graphics card, audio, fonts, voices, screen, system fonts, languages, time zone, browser features, wallet extensions, and signs of automation or tampering. [All 31 signals](https://docs.fingerprintiq.com/signals/overview). It never asks the visitor for a permission.
 
 Our edge adds the TLS handshake, HTTP version, header order, network owner and round-trip time.
 
@@ -111,13 +100,19 @@ const fiq = new FingerprintIQ({
 });
 ```
 
+### Two requests
+
+From version 0.7, `identify()` sends the fast signals and resolves with the answer. The slow ones, such as fonts and the first seconds of mouse and keyboard use, follow in a second request. It updates the event on our side and never changes the answer your page already has. To wait for everything, call `identify({ complete: true })`.
+
+The SDK works in short tasks, so it does not freeze your page. `pnpm bench` measures it.
+
 ### When a visitor leaves early
 
 From version 0.6, the browser finishes sending an `identify()` call that has started, even if the visitor closes or leaves the page. Your page does not get the answer, but the visit is in your dashboard. Signals are collected first, so a visitor who leaves during that step is not recorded.
 
 ### What it stores in the browser
 
-By default, no visitor ID. The SDK writes and removes test entries to see which storage works, and keeps one sessionStorage flag. `cache` stores the last response. From version 0.6, `persistence: 'storage'` keeps a signed visitor token in localStorage and a first-party cookie, and `fiq.clearVisitorToken()` removes it. Both may need consent. The IP address is stored on our side with each event. See [Privacy and GDPR](https://docs.fingerprintiq.com/guides/gdpr).
+By default, nothing. `cache` stores the last response. From version 0.6, `persistence: 'storage'` keeps a signed visitor token in localStorage and a first-party cookie, and `fiq.clearVisitorToken()` removes it. Both may need consent. The IP address is stored on our side with each event. See [Privacy and GDPR](https://docs.fingerprintiq.com/guides/gdpr).
 
 ## Check it on your server
 
@@ -129,8 +124,6 @@ const res = await fetch(`https://fingerprintiq.com/v1/events/${requestId}`, {
 });
 const event = await res.json();
 ```
-
-Signal collectors are individually time-boxed so one slow browser API cannot hold up the full `identify()` call. User-Agent Client Hints bootstrap runs in the background and is reused on later calls.
 
 ## Response
 

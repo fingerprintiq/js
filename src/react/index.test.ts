@@ -3,22 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
 
-vi.mock("../collect", () => ({
-  collectAllSignals: vi.fn().mockResolvedValue({
-    canvas: { value: { hash: "abc", isFarbled: false }, duration: 5 },
-    webgl: null, webgpu: null, audio: null, fonts: null, webrtc: null,
-    wasmTiming: null, navigator: null, media: null, screen: null,
-    integrity: null, wallets: null, storage: null, math: null, domRect: null,
-    headless: null, speech: null, intl: null, timezone: null, cssStyle: null,
-    cssFeatures: null,
-    error: null, workerScope: null, resistance: null, svg: null,
-    windowFeatures: null, htmlElement: null, codec: null, status: null,
-    platformFeatures: null, uaClientHints: null, capabilityVector: null,
-    geometryVector: null, runtimeVector: null, sensorCapabilities: null,
-    behavioralRisk: null,
-    frameDepth: null,
-  }),
-}));
+vi.mock("../collect", async (original) => ({ ...(await original<object>()), collectFast: async () => ({}) }));
 
 import { useFingerprintIQ } from "./index";
 

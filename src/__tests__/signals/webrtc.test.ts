@@ -1,39 +1,30 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectWebRTC } from "../../signals/webrtc";
 
-describe("collectWebRTC", () => {
-  beforeEach(() => { vi.restoreAllMocks(); });
+afterEach(() => vi.unstubAllGlobals());
 
-  it("extracts local IP hash and candidate info", async () => {
-    const mockPc = {
-      createDataChannel: vi.fn(),
-      createOffer: vi.fn().mockResolvedValue({ type: "offer", sdp: "mock" }),
-      setLocalDescription: vi.fn().mockResolvedValue(undefined),
-      onicecandidate: null as ((event: { candidate: { candidate: string } | null }) => void) | null,
-      close: vi.fn(),
-    };
-    vi.stubGlobal("RTCPeerConnection", vi.fn().mockImplementation(() => {
-      setTimeout(() => {
-        if (mockPc.onicecandidate) {
-          mockPc.onicecandidate({ candidate: { candidate: "candidate:1 1 udp 2122260223 192.168.1.100 54321 typ host" } });
-          mockPc.onicecandidate({ candidate: { candidate: "candidate:2 1 udp 1686052607 203.0.113.5 12345 typ srflx" } });
-          mockPc.onicecandidate({ candidate: null });
-        }
-      }, 10);
-      return mockPc;
-    }));
-
-    const result = await collectWebRTC();
-    expect(result).not.toBeNull();
-    expect(result!.value.localIpHash).toMatch(/^[0-9a-f]{64}$/);
-    expect(result!.value.candidateCount).toBe(2);
-    expect(result!.value.candidateTypes).toContain("host");
-    expect(result!.value.candidateTypes).toContain("srflx");
+describe("webrtc", () => {
+  it("reports the address the STUN server saw, and not the local one", async () => {
+    const candidates = [
+      "candidate:1 1 udp 2113937151 a1b2.local 50000 typ host",
+      "candidate:2 1 udp 1677729535 203.0.113.7 50001 typ srflx raddr 0.0.0.0 rport 0",
+    ];
+    const close = vi.fn();
+    vi.stubGlobal("RTCPeerConnection", class {
+      onicecandidate?: (event: { candidate: { candidate: string } | null }) => void;
+      close = close;
+      createDataChannel() {}
+      async createOffer() {}
+      async setLocalDescription() {
+        queueMicrotask(() => [...candidates.map((candidate) => ({ candidate })), null].forEach((candidate) => this.onicecandidate?.({ candidate })));
+      }
+    });
+    expect(await collectWebRTC()).toEqual({ candidateCount: 2, candidateTypes: ["host", "srflx"], publicAddresses: ["203.0.113.7"] });
+    expect(close).toHaveBeenCalled();
   });
 
-  it("returns null when RTCPeerConnection is unavailable", async () => {
+  it("is missing where WebRTC is switched off", async () => {
     vi.stubGlobal("RTCPeerConnection", undefined);
-    const result = await collectWebRTC();
-    expect(result).toBeNull();
+    expect(await collectWebRTC()).toBeNull();
   });
 });

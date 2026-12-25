@@ -1,63 +1,41 @@
-import type { SignalResult, WebGLSignal } from "../types";
+import type { WebGLSignal } from "../types";
+import { sha256 } from "../hash";
 
-const SOFTWARE_RENDERERS = ["swiftshader", "llvmpipe", "softpipe", "mesa"];
-const GL_PARAMS = [0x0d33, 0x8869, 0x8dfb, 0x8dfc, 0x8dfd] as const;
+/** Not "mesa": that is the driver of every real Linux graphics card. */
+const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|microsoft basic render|apple software renderer/i;
+/** Texture, vertex attribute and uniform limits. */
+const LIMITS = [0x0d33, 0x8869, 0x8dfb, 0x8dfc, 0x8dfd];
 
-function measureGpuTiming(gl: WebGLRenderingContext): number | null {
-  try {
-    const vs = gl.createShader(gl.VERTEX_SHADER);
-    const fs = gl.createShader(gl.FRAGMENT_SHADER);
-    if (!vs || !fs) return null;
-
-    gl.shaderSource(vs, "void main(){gl_Position=vec4(0,0,0,1);}");
-    gl.compileShader(vs);
-    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) { gl.deleteShader(vs); gl.deleteShader(fs); return null; }
-
-    gl.shaderSource(fs, "precision mediump float;void main(){float v=0.0;for(int i=0;i<1000;i++){v+=sin(float(i)*0.01);}gl_FragColor=vec4(v,0,0,1);}");
-    gl.compileShader(fs);
-    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) { gl.deleteShader(vs); gl.deleteShader(fs); return null; }
-
-    const program = gl.createProgram();
-    if (!program) { gl.deleteShader(vs); gl.deleteShader(fs); return null; }
-    gl.attachShader(program, vs);
-    gl.attachShader(program, fs);
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { gl.deleteProgram(program); gl.deleteShader(vs); gl.deleteShader(fs); return null; }
-
-    gl.useProgram(program);
-    const start = performance.now();
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.finish();
-    const elapsed = performance.now() - start;
-    gl.deleteProgram(program); gl.deleteShader(vs); gl.deleteShader(fs);
-    return elapsed;
-  } catch { return null; }
+function shaderPrecision(gl: WebGLRenderingContext): string {
+  const formats = [gl.LOW_FLOAT, gl.MEDIUM_FLOAT, gl.HIGH_FLOAT, gl.LOW_INT, gl.MEDIUM_INT, gl.HIGH_INT];
+  return [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER]
+    .map((shader) =>
+      formats
+        .map((format) => {
+          const p = gl.getShaderPrecisionFormat(shader, format);
+          return p ? `${p.rangeMin}.${p.rangeMax}.${p.precision}` : "";
+        })
+        .join(),
+    )
+    .join(";");
 }
 
-export async function collectWebGL(): Promise<SignalResult<WebGLSignal> | null> {
-  const start = performance.now();
-  try {
-    const canvas = document.createElement("canvas");
-    const gl = canvas.getContext("webgl") as WebGLRenderingContext | null;
-    if (!gl) return null;
-
-    const dbgExt = gl.getExtension("WEBGL_debug_renderer_info");
-    const renderer = dbgExt ? (gl.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL) as string) : "unknown";
-    const vendor = dbgExt ? (gl.getParameter(dbgExt.UNMASKED_VENDOR_WEBGL) as string) : "unknown";
-    const extensions = gl.getSupportedExtensions() ?? [];
-
-    const params: Record<string, number> = {};
-    for (const p of GL_PARAMS) {
-      const val = gl.getParameter(p);
-      if (typeof val === "number") params[`0x${p.toString(16)}`] = val;
-    }
-
-    const isSoftwareRenderer = SOFTWARE_RENDERERS.some((sr) => renderer.toLowerCase().includes(sr));
-    const gpuTimingMs = measureGpuTiming(gl);
-
-    return {
-      value: { renderer, vendor, extensions, params, gpuTimingMs, isSoftwareRenderer },
-      duration: performance.now() - start,
-    };
-  } catch { return null; }
+export async function collectWebGL(): Promise<WebGLSignal | null> {
+  const gl = document.createElement("canvas").getContext("webgl");
+  if (!gl) return null;
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const read = (name?: number) => (name ? String(gl.getParameter(name)) : "unknown");
+  const renderer = read(info?.UNMASKED_RENDERER_WEBGL);
+  const vendor = read(info?.UNMASKED_VENDOR_WEBGL);
+  const precision = shaderPrecision(gl);
+  const facts = [gl.getSupportedExtensions()?.sort(), LIMITS.map((name) => gl.getParameter(name)), precision];
+  // Browsers allow about 16 live contexts, and the page may want them. Firefox would print a warning.
+  if (!navigator.userAgent.includes("Firefox/")) gl.getExtension("WEBGL_lose_context")?.loseContext();
+  return {
+    renderer,
+    vendor,
+    isSoftwareRenderer: SOFTWARE_RENDERER.test(renderer),
+    precision,
+    digest: await sha256(facts.join("|")),
+  };
 }

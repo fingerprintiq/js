@@ -1,32 +1,21 @@
-import type { SignalResult, ScreenSignal } from "../types";
+import type { ScreenSignal } from "../types";
 
-const FIREFOX_RFP_WIDTHS = [1000, 1400, 1600];
-
-export async function collectScreen(): Promise<SignalResult<ScreenSignal>> {
-  const start = performance.now();
-
-  const width = screen.width ?? 0;
-  const height = screen.height ?? 0;
-  const availWidth = screen.availWidth ?? 0;
-  const availHeight = screen.availHeight ?? 0;
-  const colorDepth = screen.colorDepth ?? 0;
-  const pixelRatio = window.devicePixelRatio ?? 1;
-
-  const isFirefoxRfp =
-    FIREFOX_RFP_WIDTHS.includes(width) &&
-    width === height &&
-    pixelRatio === 1;
-
+export function collectScreen(): ScreenSignal {
+  const { width, height, availWidth, availHeight, colorDepth } = screen;
+  const { availLeft = 0, availTop = 0 } = screen as Screen & { availLeft?: number; availTop?: number };
+  const pixelRatio = window.devicePixelRatio;
+  // Page zoom scales the screen size in Firefox and nowhere else. Its rounding can leave the sides a few pixels off.
+  const scale = navigator.userAgent.includes("Firefox/") ? pixelRatio : 1;
+  const sides = [width, height].map((side) => Math.round(side * scale)).sort((a, b) => a - b);
   return {
-    value: {
-      width,
-      height,
-      availWidth,
-      availHeight,
-      colorDepth,
-      pixelRatio,
-      isFirefoxRfp,
-    },
-    duration: performance.now() - start,
+    width,
+    height,
+    availWidth,
+    availHeight,
+    availLeft,
+    availTop,
+    colorDepth,
+    pixelRatio,
+    panel: sides.join("x"),
   };
 }
