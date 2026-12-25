@@ -25,11 +25,13 @@ export function readVisitorToken(apiKey: string): string | null {
   }
 }
 
-export function writeVisitorToken(apiKey: string, token: string): void {
+/** `hasCookie`: the site's own server has just set it. Safari keeps that one for longer, until a script touches it. */
+export function writeVisitorToken(apiKey: string, token: string, hasCookie = false): void {
   const name = slot(apiKey);
   try {
     localStorage.setItem(name, token);
   } catch { /* storage blocked */ }
+  if (hasCookie) return;
   try {
     document.cookie = `${name}=${token}; Max-Age=${MAX_AGE_SECONDS}; Path=/; SameSite=Lax${secure()}`;
   } catch { /* cookies blocked */ }

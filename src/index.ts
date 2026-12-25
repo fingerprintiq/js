@@ -38,6 +38,8 @@ export default class FingerprintIQ {
     if (!config.apiKey) throw new Error("apiKey is required");
     this.apiKey = config.apiKey;
     this.endpoint = (config.endpoint ?? DEFAULT_ENDPOINT).replace(/\/$/, "");
+    // A path on the site itself. The browser's record of requests holds full addresses.
+    if (this.endpoint.startsWith("/") && typeof location !== "undefined") this.endpoint = location.origin + this.endpoint;
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT;
     this.collect = { detectWallets: config.detectWallets ?? true, detectDevTools: config.detectDevTools };
     this.cache = config.cache ?? false;
@@ -163,7 +165,7 @@ export default class FingerprintIQ {
     if (followUp) void this.sendFollowUp(followUp, pending).catch(() => {});
     if (this.cache) this.writeCache(result);
     if (this.persistence === "storage" && result.visitorToken) {
-      writeVisitorToken(this.apiKey, result.visitorToken);
+      writeVisitorToken(this.apiKey, result.visitorToken, response.headers.has("x-fiq-cookie"));
     }
     this.remember(result);
     return result;

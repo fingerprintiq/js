@@ -43,6 +43,17 @@ describe("persistence", () => {
     expect(sent[1]).toMatchObject({ visitorToken: "fiq1.iq_1.mac" });
   });
 
+  it("leaves a cookie alone that the site's own server has set", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ visitorId: "iq_1", visitorToken: "fiq1.iq_1.mac" }, { headers: { "x-fiq-cookie": "set" } })));
+    const fiq = new FingerprintIQ({ apiKey: KEY, persistence: "storage", endpoint: "/visit" });
+    await fiq.identify();
+    expect(document.cookie).toBe("");
+    expect(localStorage.getItem("fiq_vid_12345678")).toBe("fiq1.iq_1.mac");
+    document.cookie = "fiq_vid_12345678=fiq1.iq_1.mac; Path=/"; // what the server's cookie looks like
+    fiq.clearVisitorToken();
+    expect(stored()).toEqual([[], ""]);
+  });
+
   it("does not send one project's token to another", async () => {
     await new FingerprintIQ({ apiKey: KEY, persistence: "storage" }).identify();
     await new FingerprintIQ({ apiKey: "fiq_live_other000", persistence: "storage" }).identify();

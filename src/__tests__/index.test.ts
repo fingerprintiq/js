@@ -43,6 +43,12 @@ describe("FingerprintIQ", () => {
     expect(url).toBe("https://custom.example.com/v1/identify");
   });
 
+  it("takes a path on the site itself as endpoint", async () => {
+    await new FingerprintIQ({ apiKey: "fiq_live_test", endpoint: "/visit/" }).identify();
+    const [url] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [string];
+    expect(url).toBe(`${location.origin}/visit/v1/identify`);
+  });
+
   it("track() sends lightweight analytics events", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: true,
