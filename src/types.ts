@@ -113,6 +113,8 @@ export interface WebRTCSignal {
   publicAddresses: string[];
   /** Added by the server in place of the address: is the browser on the network the request came from? */
   publicNetwork?: "same" | "elsewhere";
+  /** With "elsewhere": the browser itself is at a hosting company. */
+  publicNetworkIsHosting?: boolean;
 }
 
 export interface NavigatorSignal {
