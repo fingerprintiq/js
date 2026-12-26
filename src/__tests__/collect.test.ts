@@ -3,8 +3,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("../signals/integrity", () => ({ collectIntegrity: () => ({ tamperedApis: [], workerMismatch: false, lieScore: 0 }) }));
 vi.mock("../signals/workerScope", () => ({ collectWorkerScope: async () => ({ mismatches: ["userAgent"], workerNavigator: { userAgent: "x" } }) }));
 vi.mock("../signals/canvas", () => ({ collectCanvas: vi.fn(async () => ({ hash: "c" })) }));
+vi.mock("../signals/webgl", () => ({ collectWebGL: vi.fn(() => ({ renderer: "r" })) }));
 vi.mock("../signals/math", () => ({ collectMath: () => { throw new Error("blocked"); } }));
-vi.mock("../signals/webrtc", () => ({ collectWebRTC: async () => ({ candidateCount: 1, candidateTypes: ["srflx"], publicAddresses: ["203.0.113.7"] }) }));
+vi.mock("../signals/webrtc", () => ({ collectWebRTC: vi.fn(async () => ({ candidateCount: 1, candidateTypes: ["srflx"], publicAddresses: ["203.0.113.7"] })) }));
 
 import { collectFast, collectLate, collectSlow, missingFrom } from "../collect";
 import { collectCanvas } from "../signals/canvas";
@@ -64,4 +65,30 @@ it("says in the first request that a browser has no WebRTC", async () => {
   const first = await page.collectFast(options);
   expect(first.webrtc).toBeNull();
   expect(page.missingFrom(first)).not.toContain("webrtc");
+});
+
+describe("a browser without graphics", () => {
+  beforeAll(() => { vi.stubGlobal("RTCPeerConnection", class {}); });
+  afterAll(() => { vi.unstubAllGlobals(); });
+
+  const firstRequest = async (connect: () => Promise<any>) => {
+    vi.resetModules();
+    vi.mocked((await import("../signals/webgl")).collectWebGL).mockReturnValue(null);
+    vi.mocked((await import("../signals/webrtc")).collectWebRTC).mockImplementation(connect);
+    const page = await import("../collect");
+    const first = await page.collectFast(options);
+    return { first, pending: page.missingFrom(first) };
+  };
+
+  it("says in the first request that WebRTC fails", async () => {
+    const { first, pending } = await firstRequest(() => Promise.reject(new Error("not allowed")));
+    expect(first).toMatchObject({ webgl: null, webrtc: null });
+    expect(pending).not.toContain("webrtc");
+  });
+
+  it("does not wait for a slow connection, and does not call it missing", async () => {
+    const { first, pending } = await firstRequest(() => new Promise(() => {}));
+    expect(first).not.toHaveProperty("webrtc");
+    expect(pending).toContain("webrtc");
+  });
 });

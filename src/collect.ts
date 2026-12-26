@@ -44,6 +44,8 @@ const LIMIT_MS = 1500;
 /** These wait for the page, or for a voice list that takes a few seconds to fill. */
 const PATIENT = new Set(["fonts", "intl", "speech"]);
 const PATIENT_LIMIT_MS = 5000;
+/** The first connection of a page takes some 0.2 seconds to set up. */
+const CONNECTION_LIMIT_MS = 300;
 
 /** Not needed to recognise a visitor, so the first request leaves without them. */
 const SLOW: { [Name in SignalName]?: (pause: Pause) => unknown } = {
@@ -121,6 +123,10 @@ export async function collectFast(options: CollectOptions): Promise<Signals> {
   once("audio", collectAudio);
   await breathe();
   once("webgl", collectWebGL);
+  // Nearly everybody has graphics. Without them, see whether WebRTC fails too: that takes no search, and many bots leave before the second request.
+  readings.push(started.get("webgl")!.then(async () => {
+    if (known.webgl === null) await Promise.race([readOnce("webrtc", collectWebRTC), sleep(CONNECTION_LIMIT_MS)]);
+  }));
   await breathe();
   once("resistance", collectResistance);
   once("math", collectMath);

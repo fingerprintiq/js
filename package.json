@@ -1,6 +1,6 @@
 {
   "name": "@fingerprintiq/js",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Browser fingerprinting SDK: recognise returning visitors and spot bots, using 31 browser signals and server-side network checks",
   "license": "MIT",
   "type": "module",
