@@ -104,6 +104,18 @@ const fiq = new FingerprintIQ({
 
 From version 0.7, `identify()` sends the fast signals and resolves with the answer. The slow ones, such as fonts and the first seconds of mouse and keyboard use, follow in a second request. It updates the event on our side and never changes the answer your page already has. To wait for everything, call `identify({ complete: true })`.
 
+Before a decision, such as a signup, read ahead so that nobody waits:
+
+```javascript
+// When the form opens. Reads what it can while the page is idle, and sends nothing.
+fiq.prepare();
+
+// When it is sent. About as quick as a normal call, with every signal.
+const { requestId } = await fiq.identify({ complete: true });
+```
+
+Passwords, reset codes, sign-in tokens and email addresses in the page's address are removed before anything is sent.
+
 The SDK works in short tasks, so it does not freeze your page. `pnpm bench` measures it.
 
 ### When a visitor leaves early

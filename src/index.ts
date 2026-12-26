@@ -2,6 +2,7 @@ import type { FingerprintIQConfig, IdentifyResponse, IdentifyPayload, IdentifyOp
 import { collectFast, collectLate, collectSlow, missingFrom, type CollectOptions, type SignalName } from "./collect";
 import { breathe, sleep, whenIdle } from "./schedule";
 import { ENOUGH_BEHAVIOR_MS, trackBehavior } from "./signals/behavior";
+import { maskUrl } from "./mask-secrets";
 import { readNetwork } from "./signals/network";
 import { initWalletListener, getDiscoveredAddresses, onWalletAddress } from "./signals/wallet-connect";
 import { fetchPastPageExit } from "./transport";
@@ -92,6 +93,15 @@ export default class FingerprintIQ {
     }
   }
 
+  /**
+   * Read what can be read ahead while the page is idle, so that a later
+   * `identify({ complete: true })` hardly waits. Sends nothing.
+   */
+  async prepare(): Promise<void> {
+    await collectFast(this.collect);
+    await collectSlow(whenIdle);
+  }
+
   async identify(options?: IdentifyOptions): Promise<IdentifyResponse> {
     if (this.cache) {
       const cached = this.readCache();
@@ -143,8 +153,8 @@ export default class FingerprintIQ {
       signals,
       pending: pending.length > 0 ? pending : undefined,
       timestamp: Date.now(),
-      url: typeof location !== "undefined" ? location.href : "",
-      referrer: typeof document !== "undefined" ? document.referrer : "",
+      url: maskUrl(globalThis.location?.href) ?? "",
+      referrer: maskUrl(globalThis.document?.referrer) ?? "",
       tag: options?.tag,
       linkedId: options?.linkedId,
     };
@@ -206,10 +216,10 @@ export default class FingerprintIQ {
       ...options,
       type,
       visitorId: options?.visitorId ?? this.lastVisitorId ?? undefined,
-      path: options?.path ?? (typeof location !== "undefined" ? location.pathname : undefined),
+      path: maskUrl(options?.path ?? globalThis.location?.pathname) ?? undefined,
       title: options?.title ?? (typeof document !== "undefined" ? document.title : undefined),
-      url: options?.url ?? (typeof location !== "undefined" ? location.href : undefined),
-      referrer: options?.referrer ?? (typeof document !== "undefined" ? document.referrer : undefined),
+      url: maskUrl(options?.url ?? globalThis.location?.href) ?? undefined,
+      referrer: maskUrl(options?.referrer ?? globalThis.document?.referrer) ?? undefined,
       timestamp: options?.timestamp ?? Date.now(),
     };
     return this.trackBatch([event], {

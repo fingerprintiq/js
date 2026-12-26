@@ -67,10 +67,29 @@ describe("the slow signals", () => {
     expect(sent[0]!.body.signals).toMatchObject({ canvas: null, fonts: null });
   });
 
+  it("can be read ahead of time, which sends nothing", async () => {
+    collect.collectSlow.mockClear();
+    await new FingerprintIQ({ apiKey: "fiq_live_abcdefgh" }).prepare();
+    expect(collect.collectSlow).toHaveBeenCalled();
+    expect(sent).toEqual([]);
+  });
+
   it("fail without a word", async () => {
     await identify();
     vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
     await vi.advanceTimersByTimeAsync(9000);
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/follow-up")).length).toBeGreaterThan(0);
   });
+});
+
+it("keeps secrets in the page's address at home", async () => {
+  history.replaceState(null, "", "/reset-password/s3cretS3cretS3cret?token=s3cretS3cretS3cret&plan=pro");
+  const fiq = new FingerprintIQ({ apiKey: "fiq_live_abcdefgh" });
+  await fiq.identify();
+  await fiq.track("page_view");
+  expect(new URL(String(sent[0]!.body.url)).pathname).toBe("/reset-password/[redacted]");
+  expect(sent[1]!.path).toBe("/v1/analytics/events");
+  expect(JSON.stringify(sent)).toContain("plan=pro");
+  expect(JSON.stringify(sent)).not.toContain("s3cret");
+  history.replaceState(null, "", "/");
 });
