@@ -7,8 +7,8 @@ let at: number;
 const send = (type: string, fields: object = {}) =>
   tracker.handle({ type, isTrusted: true, timeStamp: at, pointerType: "mouse", ...fields } as unknown as Event);
 
-function click(x: number, holdMs: number) {
-  send("pointerdown", { clientX: x, clientY: 0 });
+function click(x: number, holdMs: number, pressure = 0.5) {
+  send("pointerdown", { clientX: x, clientY: 0, pressure });
   at += holdMs;
   send("pointerup", { clientX: x, clientY: 0 });
   send("click");
@@ -47,7 +47,13 @@ describe("behaviour", () => {
     wander(360, 40);
     click(720, 70);
     for (const key of ["KeyH", "KeyE", "KeyL", "KeyP", "KeyO", "KeyK"]) press(key, 80, 120);
-    expect(tracker.snapshot()).toMatchObject({ classification: "human_like", riskScore: 0, reasons: [] });
+    expect(tracker.snapshot()).toMatchObject({ classification: "human_like", riskScore: 0, reasons: [], weightlessClickCount: 0 });
+  });
+
+  it("counts clicks without the pressure that every browser gives a mouse", () => {
+    click(100, 80, 0);
+    click(110, 80);
+    expect(tracker.snapshot()).toMatchObject({ clickCount: 2, weightlessClickCount: 1 });
   });
 
   it("notes clicks that take no time at places the pointer never moved to", () => {
@@ -93,11 +99,11 @@ describe("behaviour", () => {
 
   it("does not hold taps against a phone", () => {
     for (const x of [0, 200, 400]) {
-      send("pointerdown", { clientX: x, clientY: 0, pointerType: "touch" });
+      send("pointerdown", { clientX: x, clientY: 0, pointerType: "touch", pressure: 0 });
       send("pointerup", { clientX: x, clientY: 0, pointerType: "touch" });
       send("click");
     }
-    expect(tracker.snapshot()).toMatchObject({ shortClickCount: 0, jumpClickCount: 0, reasons: [] });
+    expect(tracker.snapshot()).toMatchObject({ shortClickCount: 0, jumpClickCount: 0, weightlessClickCount: 0, reasons: [] });
   });
 
   it("ignores events that scripts on the page send", () => {

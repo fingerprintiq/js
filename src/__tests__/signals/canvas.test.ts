@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { alteredPixels, collectCanvas } from "../../signals/canvas";
+import { collectResistance } from "../../signals/resistance";
 
 /** A canvas that remembers one-pixel fills. `read` can change what comes back. */
 function stubCanvas(read: (colour: number[]) => number[] = (colour) => colour, png = () => "data:png") {
@@ -44,7 +45,7 @@ describe("canvas", () => {
 
   it("finds noise when one channel is off by one", async () => {
     stubCanvas(([r, g, b]) => [r! ^ 1, g!, b!]);
-    expect(alteredPixels().altered).toBe(256);
+    expect(alteredPixels()).toMatchObject({ altered: 256, random: 0 });
     expect(await collectCanvas(Promise.resolve())).toMatchObject({ noise: true, isFarbled: true });
   });
 
@@ -60,5 +61,36 @@ describe("canvas", () => {
     expect(signal?.hash).toMatch(/^[a-f0-9]{64}$/);
     expect(signal?.pixelHash).toMatch(/^[a-f0-9]{64}$/);
     expect(signal?.pixelHash).not.toBe(signal?.hash);
+  });
+});
+
+describe("random canvas in Firefox", () => {
+  const FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0";
+  const other = (colour: number[]) => colour.map((channel) => (channel + 97) & 255);
+  let n = 0;
+  const changing = () => `data:png,${n++}`;
+  const onClock = (now: () => number) => vi.spyOn(performance, "now").mockImplementation(now);
+  beforeEach(() => void vi.spyOn(navigator, "userAgent", "get").mockReturnValue(FIREFOX));
+
+  it("is a sign of its own while the clock runs as usual", async () => {
+    stubCanvas(other, changing);
+    onClock(() => 1003.3);
+    expect(await collectResistance()).toEqual({ browser: null, randomCanvas: true });
+  });
+
+  it("belongs to Firefox's own protection when the clock is slowed down too", async () => {
+    stubCanvas(other, changing);
+    onClock(() => 1000);
+    vi.stubGlobal("RTCPeerConnection", class {});
+    expect(await collectResistance()).toEqual({ browser: "firefox-rfp" });
+    vi.unstubAllGlobals();
+  });
+
+  it("is not what privacy extensions do: they move colours by one step, or paint everything white", async () => {
+    onClock(() => 1003.3);
+    stubCanvas((colour) => colour.map((channel) => channel ^ 1), changing);
+    expect(await collectResistance()).toEqual({ browser: null });
+    stubCanvas(() => [255, 255, 255]);
+    expect(await collectResistance()).toEqual({ browser: null });
   });
 });

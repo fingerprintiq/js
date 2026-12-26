@@ -95,6 +95,7 @@ const MARKERS: Record<string, (win: Globals, frame: Globals) => unknown> = {
   // Parts of the claimed browser that are missing.
   missing_chrome_object: (win) => claimsDesktopChrome() && !win.chrome,
   chrome_without_widevine: () => widevineMissing,
+  chrome_without_language_detector: () => languageDetectorMissing,
   chrome_version_mismatch: (_, frame) => versionContradictsFeatures(frame),
   no_plugins: () => claimsDesktopChrome() && navigator.pdfViewerEnabled && navigator.plugins.length === 0,
   no_languages: () => !navigator.languages?.length,
@@ -105,18 +106,21 @@ const MARKERS: Record<string, (win: Globals, frame: Globals) => unknown> = {
 };
 
 let widevineMissing = false;
+let languageDetectorMissing = false;
 
-/**
- * Google Chrome ships with Widevine. Automation starts it without component
- * updates, which leaves it out. Other browsers may ask the visitor, so only
- * Google Chrome is asked.
- */
-export async function checkWidevine(): Promise<void> {
+/** Other browsers may ask the visitor, so only Google Chrome on a computer is asked for its parts. */
+export function checkChromeParts(): void {
   const { userAgentData } = navigator as Navigator & { userAgentData?: { brands: { brand: string }[]; mobile: boolean } };
   if (!userAgentData?.brands.some(({ brand }) => brand === "Google Chrome") || userAgentData.mobile || !isSecureContext) return;
-  // Asking where a policy forbids it prints an error.
+  // Asking where a policy forbids it prints an error, or says no.
   const { featurePolicy } = document as Document & { featurePolicy?: { allowsFeature: (name: string) => boolean } };
-  if (featurePolicy?.allowsFeature("encrypted-media") === false) return;
+  const mayAsk = (feature: string) => featurePolicy?.allowsFeature(feature) !== false;
+  if (mayAsk("encrypted-media")) void checkWidevine();
+  if (mayAsk("language-detector")) void checkLanguageDetector();
+}
+
+/** Google Chrome ships with Widevine. Automation starts it without component updates, which leaves it out. */
+async function checkWidevine(): Promise<void> {
   await navigator
     .requestMediaKeySystemAccess("com.widevine.alpha", [
       { initDataTypes: ["cenc"], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"', robustness: "SW_SECURE_CRYPTO" }] },
@@ -124,6 +128,19 @@ export async function checkWidevine(): Promise<void> {
     .catch(({ name }) => {
       widevineMissing = name === "NotSupportedError";
     });
+}
+
+/**
+ * Chrome 138 and later can tell which language a text is in, and says
+ * "downloadable" until a page needs it. It stays so in guest and private
+ * windows and under company policies. Automation switches off the service that
+ * delivers models, and then the answer is "unavailable". Asking downloads nothing.
+ */
+async function checkLanguageDetector(): Promise<void> {
+  const { LanguageDetector } = globalThis as { LanguageDetector?: { availability: () => Promise<string> } };
+  // Chromebooks have it on some models only.
+  if (!LanguageDetector || navigator.userAgent.includes("CrOS")) return;
+  languageDetectorMissing = (await LanguageDetector.availability().catch(() => "")) === "unavailable";
 }
 
 export function findMarkers(frame: FrameWindow): string[] {

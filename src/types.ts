@@ -203,6 +203,8 @@ export interface WorkerScopeSignal {
 export interface ResistanceSignal {
   /** "brave", "tor", "firefox-rfp" or null. */
   browser: string | null;
+  /** Firefox returns random colours, but its clock is not slowed down as in "firefox-rfp". */
+  randomCanvas?: boolean;
 }
 
 export interface SvgSignal {
@@ -277,6 +279,8 @@ export interface BehavioralRiskSignal {
   shortClickCount: number;
   /** Mouse clicks more than 100 px from the last one with fewer than 3 moves between. */
   jumpClickCount: number;
+  /** Mouse buttons that went down with pressure 0. A real mouse gives 0.5. */
+  weightlessClickCount: number;
   scrollEventCount: number;
   keyEventCount: number;
   /** Key down and up within 3 ms. */

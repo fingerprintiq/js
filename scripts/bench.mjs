@@ -1,13 +1,15 @@
 // What the built SDK costs the page it runs on. Everything stays on this machine.
 //   pnpm build && pnpm bench                          the current build
 //   pnpm bench old=/path/index.js new=dist/index.js   compare builds, taking turns
+// Set CHROMIUM_PATH, FIREFOX_PATH or WEBKIT_PATH to use a browser that Playwright did not install for this version.
 import dgram from "node:dgram";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { chromium, webkit } from "playwright";
+import { chromium, firefox, webkit } from "playwright";
 
 const ROUNDS = Number(process.env.ROUNDS ?? 5);
 const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), "../dist/index.js");
@@ -88,9 +90,17 @@ async function measure({ build, endpoint, complete }) {
 
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
+// On a Mac, Firefox may quit with "Could not find profile folder" when a tool starts it. In a home of its own it runs.
+// It is always the same one, because macOS does not let us delete the folders it makes there.
+const home = path.join(os.tmpdir(), "fpiq-bench-home");
+fs.mkdirSync(home, { recursive: true });
+
 async function run(engine, slowdown, build, complete) {
   // A new browser each time: caches and the graphics process start cold.
-  const browser = await engine.launch();
+  const browser = await engine.launch({
+    executablePath: process.env[`${engine.name().toUpperCase()}_PATH`],
+    ...(engine === firefox && { env: { ...process.env, CFFIXED_USER_HOME: home } }),
+  });
   try {
     const page = await browser.newPage();
     if (slowdown > 1) await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: slowdown });
@@ -105,8 +115,8 @@ async function run(engine, slowdown, build, complete) {
 
 console.table(Object.fromEntries(builds.map(({ name, code }) => [name, { "bundle bytes": code.length, "gzip bytes": gzipSync(code, { level: 9 }).length }])));
 const table = {};
-// Playwright cannot slow WebKit down.
-for (const [engine, slowdown] of [[chromium, 1], [chromium, 4], [webkit, 1]]) {
+// Playwright can slow only Chromium down.
+for (const [engine, slowdown] of [[chromium, 1], [chromium, 4], [firefox, 1], [webkit, 1]]) {
   const runs = builds.map(() => ({ first: [], all: [] }));
   for (let round = 0; round < ROUNDS; round++) {
     for (const [i, { name }] of builds.entries()) {

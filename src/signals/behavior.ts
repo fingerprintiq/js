@@ -7,7 +7,7 @@ const TURN = Math.PI / 6;
 type Counts = Pick<
   BehavioralRiskSignal,
   | "pointerMoveCount" | "pointerDistancePx" | "pointerDirectionChanges" | "clickCount" | "scrollEventCount"
-  | "keyEventCount" | "inputEventCount" | "shortClickCount" | "jumpClickCount" | "shortKeyCount" | "keylessInputCount"
+  | "keyEventCount" | "inputEventCount" | "shortClickCount" | "jumpClickCount" | "weightlessClickCount" | "shortKeyCount" | "keylessInputCount"
 >;
 
 interface Point {
@@ -21,7 +21,7 @@ export class BehaviorTracker {
   private readonly startedAt = performance.now();
   private readonly counts: Counts = {
     pointerMoveCount: 0, pointerDistancePx: 0, pointerDirectionChanges: 0, clickCount: 0, scrollEventCount: 0,
-    keyEventCount: 0, inputEventCount: 0, shortClickCount: 0, jumpClickCount: 0, shortKeyCount: 0, keylessInputCount: 0,
+    keyEventCount: 0, inputEventCount: 0, shortClickCount: 0, jumpClickCount: 0, weightlessClickCount: 0, shortKeyCount: 0, keylessInputCount: 0,
   };
   private firstMove: Point | null = null;
   private lastMove: Point | null = null;
@@ -86,6 +86,8 @@ export class BehaviorTracker {
     if (lastPress && this.movesSincePress < 3 && Math.hypot(press.x - lastPress.x, press.y - lastPress.y) > 100) {
       this.counts.jumpClickCount++;
     }
+    // A mouse has no pressure sensor, so browsers must report 0.5 while a button is down.
+    if (event.pressure === 0) this.counts.weightlessClickCount++;
     this.lastPress = press;
     this.movesSincePress = 0;
   }

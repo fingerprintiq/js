@@ -36,14 +36,15 @@ function renderScene(ctx: CanvasRenderingContext2D, { width, height }: HTMLCanva
 const PATCH = 16;
 
 /**
- * How many of 256 solid pixels come back in another colour. An untouched
- * browser returns every one as it was painted.
+ * How many of 256 solid pixels come back in another colour, and how many in
+ * a completely different one. An untouched browser returns every one as it was
+ * painted. Privacy extensions move colours by a step or so.
  */
-export function alteredPixels(): { altered: number; unstable: boolean } {
+export function alteredPixels(): { altered: number; random: number; unstable: boolean } {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = PATCH;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return { altered: 0, unstable: false };
+  if (!ctx) return { altered: 0, random: 0, unstable: false };
   // Many colours, because some browsers leave plain canvases alone.
   const colours = Array.from({ length: PATCH * PATCH }, (_, i) => [(i * 37) & 255, (i * 91) & 255, (i * 151) & 255]);
   colours.forEach((colour, i) => {
@@ -51,8 +52,11 @@ export function alteredPixels(): { altered: number; unstable: boolean } {
     ctx.fillRect(i % PATCH, Math.floor(i / PATCH), 1, 1);
   });
   const pixels = ctx.getImageData(0, 0, PATCH, PATCH).data;
+  const movedBy = (min: number) =>
+    colours.filter((colour, i) => colour.some((channel, k) => Math.abs(pixels[i * 4 + k] - channel) >= min)).length;
   return {
-    altered: colours.filter((colour, i) => colour.some((channel, k) => pixels[i * 4 + k] !== channel)).length,
+    altered: movedBy(1),
+    random: movedBy(16),
     unstable: canvas.toDataURL() !== canvas.toDataURL(),
   };
 }

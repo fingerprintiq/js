@@ -10,7 +10,7 @@ import { collectCssStyle } from "./signals/cssStyle";
 import { collectDOMRect } from "./signals/domrect";
 import { collectFonts } from "./signals/fonts";
 import { collectGeometryVector } from "./signals/geometryVector";
-import { checkWidevine, findMarkers } from "./signals/headless";
+import { checkChromeParts, findMarkers } from "./signals/headless";
 import { collectIncognito } from "./signals/incognito";
 import { collectIntegrity } from "./signals/integrity";
 import { collectIntl } from "./signals/intl";
@@ -111,7 +111,7 @@ export async function collectFast(options: CollectOptions): Promise<Signals> {
   // These work on other threads, so they get a head start.
   once("workerScope", () => collectWorkerScope(graphics));
   once("uaClientHints", collectUaClientHints);
-  void checkWidevine();
+  checkChromeParts();
   let othersDone = () => {};
   const others = new Promise<void>((resolve) => { othersDone = resolve; });
   once("canvas", () => collectCanvas(others));

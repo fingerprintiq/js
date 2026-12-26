@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withFrame } from "../../frame";
-import { findMarkers, isDebuggerAttached } from "../../signals/headless";
+import { checkChromeParts, findMarkers, isDebuggerAttached } from "../../signals/headless";
 
 const CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 const ANDROID = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36";
@@ -22,7 +22,7 @@ function withGlobals<T>(fields: Record<string, unknown>, use: () => T): T {
 beforeEach(() => void vi.spyOn(console, "debug").mockImplementation(() => {}));
 afterEach(() => {
   vi.restoreAllMocks();
-  for (const name of ["userAgent", "pdfViewerEnabled", "plugins"]) Reflect.deleteProperty(navigator, name);
+  for (const name of ["userAgent", "userAgentData", "pdfViewerEnabled", "plugins"]) Reflect.deleteProperty(navigator, name);
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
@@ -62,6 +62,37 @@ describe("headless", () => {
     expect(markers()).not.toContain("no_plugins");
     onNavigator({ userAgent: ANDROID });
     expect(markers()).not.toContain("missing_chrome_object");
+  });
+});
+
+describe("checkChromeParts", () => {
+  /** What the page finds after it asked a Chrome with this answer. */
+  async function ask(answer: string, { brand = "Google Chrome", mobile = false, userAgent = CHROME, allowed = true } = {}) {
+    const availability = vi.fn(async () => answer);
+    onNavigator({ userAgent, userAgentData: { brands: [{ brand }], mobile } });
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("LanguageDetector", { availability });
+    Object.defineProperty(document, "featurePolicy", {
+      configurable: true, value: { allowsFeature: (name: string) => name === "language-detector" && allowed },
+    });
+    checkChromeParts();
+    await new Promise((done) => setTimeout(done));
+    return { asked: availability.mock.calls.length > 0, missing: markers().includes("chrome_without_language_detector") };
+  }
+  afterEach(() => void Reflect.deleteProperty(document, "featurePolicy"));
+
+  it("finds a Chrome that cannot get its language detector", async () => {
+    expect(await ask("unavailable")).toEqual({ asked: true, missing: true });
+    for (const answer of ["downloadable", "downloading", "available"]) {
+      expect(await ask(answer), answer).toEqual({ asked: true, missing: false });
+    }
+  });
+
+  it("does not ask where the answer means something else", async () => {
+    const elsewhere = [
+      { brand: "Microsoft Edge" }, { mobile: true }, { allowed: false }, { userAgent: CHROME.replace("Macintosh", "X11; CrOS x86_64 14541.0.0") },
+    ];
+    for (const place of elsewhere) expect(await ask("unavailable", place), JSON.stringify(place)).toEqual({ asked: false, missing: false });
   });
 });
 
