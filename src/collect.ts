@@ -112,6 +112,8 @@ export async function collectFast(options: CollectOptions): Promise<Signals> {
   once("workerScope", () => collectWorkerScope(graphics));
   once("uaClientHints", collectUaClientHints);
   checkChromeParts();
+  // The search takes a second, but whether there is anything to search with shows at once. Many bots leave before the second request.
+  if (typeof RTCPeerConnection === "undefined") known.webrtc = null;
   let othersDone = () => {};
   const others = new Promise<void>((resolve) => { othersDone = resolve; });
   once("canvas", () => collectCanvas(others));

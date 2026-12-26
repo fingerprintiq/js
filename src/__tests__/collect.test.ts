@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("../signals/integrity", () => ({ collectIntegrity: () => ({ tamperedApis: [], workerMismatch: false, lieScore: 0 }) }));
 vi.mock("../signals/workerScope", () => ({ collectWorkerScope: async () => ({ mismatches: ["userAgent"], workerNavigator: { userAgent: "x" } }) }));
@@ -17,6 +17,9 @@ const FIRST = [
 ];
 
 describe("collection", () => {
+  beforeAll(() => { vi.stubGlobal("RTCPeerConnection", class {}); });
+  afterAll(() => { vi.unstubAllGlobals(); });
+
   it("has everything that decides the visitor ID in the first request, even what a browser blocks", async () => {
     const first = await collectFast(options);
     expect(Object.keys(first)).toEqual(expect.arrayContaining(FIRST));
@@ -53,4 +56,12 @@ describe("collection", () => {
     expect(collectLate(pending, options).webrtc?.value.publicAddresses).toEqual(["203.0.113.7"]);
     expect(missingFrom(await collectFast(options))).toEqual(["behavioralRisk"]);
   }, 10_000);
+});
+
+it("says in the first request that a browser has no WebRTC", async () => {
+  vi.resetModules();
+  const page = await import("../collect");
+  const first = await page.collectFast(options);
+  expect(first.webrtc).toBeNull();
+  expect(page.missingFrom(first)).not.toContain("webrtc");
 });
