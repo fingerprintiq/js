@@ -457,6 +457,10 @@ export interface SentinelAgent {
   evidence?: AgentEvidence;
 }
 
+/**
+ * With "Only the IDs" on your key, just `requestId`, `visitorId`, `timestamp` and the
+ * tokens arrive in the browser. Read the rest on your server.
+ */
 export interface IdentifyResponse {
   requestId: string;
   visitorId: string;
