@@ -93,7 +93,7 @@ Our edge adds the TLS handshake, HTTP version, header order, network owner and r
 ```typescript
 const fiq = new FingerprintIQ({
   apiKey: 'fiq_live_...',     // Required
-  endpoint: 'https://...',    // Custom endpoint (default: fingerprintiq.com)
+  endpoint: '/visit',         // A route on your own site, see docs.fingerprintiq.com/guides/own-domain (default: fingerprintiq.com)
   timeout: 5000,              // API timeout in ms (default: 5000)
   detectWallets: true,        // Detect crypto wallets (default: true)
   cache: { storage: 'sessionStorage', ttl: 3600 }, // Reuse the last response (default: off)
