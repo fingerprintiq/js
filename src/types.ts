@@ -471,6 +471,8 @@ export interface IdentifyResponse {
   confidence: number;
   botProbability: number;
   suspectScore: number;
+  /** The points behind `suspectScore`, such as `{ vpn: 10, datacenter: 15 }`. */
+  suspectReasons?: Record<string, number>;
   visitCount: number;
   firstSeenAt: number;
   lastSeenAt: number | null;
