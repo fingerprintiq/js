@@ -2,6 +2,7 @@
 export interface FingerprintIQConfig {
   apiKey: string;
   endpoint?: string;
+  /** How long identify() may take in all, in milliseconds. Default 5000. */
   timeout?: number;
   detectWallets?: boolean;
   cache?: CacheConfig | false;
@@ -19,8 +20,12 @@ export interface FingerprintIQConfig {
 export interface IdentifyOptions {
   tag?: unknown;
   linkedId?: string;
+  /** How long this call may take in all, in milliseconds. */
   timeout?: number;
-  /** Wait for every signal and send them in one request. Takes a second or more. */
+  /**
+   * Wait for every signal and send them in one request. Takes a second or more,
+   * and at most half of `timeout`: what is not ready by then is sent later.
+   */
   complete?: boolean;
 }
 

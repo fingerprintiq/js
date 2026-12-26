@@ -141,12 +141,16 @@ export default class FingerprintIQ {
   }
 
   private async requestIdentify(options?: IdentifyOptions): Promise<IdentifyResponse> {
+    const end = performance.now() + (options?.timeout ?? this.timeout);
+    const timeLeft = () => Math.max(0, end - performance.now());
     let signals = await collectFast(this.collect);
     let pending = missingFrom(signals);
     if (options?.complete) {
-      await collectSlow(breathe);
+      // Some devices take seconds to list their voices. The request needs its half of
+      // the time, so what is not ready by then comes after it, as always.
+      await Promise.race([collectSlow(breathe), sleep(timeLeft() / 2)]);
       signals = { ...signals, ...collectLate(pending, this.collect) };
-      pending = [];
+      pending = missingFrom(signals);
     }
 
     const payload: IdentifyPayload = {
@@ -166,16 +170,17 @@ export default class FingerprintIQ {
       if (token) payload.visitorToken = token;
     }
 
-    const response = await this.post("/v1/identify", payload, options?.timeout);
-    if (!response.ok) {
-      const errorBody = await response.text();
-      throw new Error(`FingerprintIQ API error (${response.status}): ${errorBody || response.statusText}`);
-    }
-    const { followUp, ...result } = (await response.json()) as IdentifyResponse & { followUp?: string };
+    const [{ followUp, ...result }, headers] = await this.post("/v1/identify", payload, timeLeft(), async (response) => {
+      if (!response.ok) {
+        const errorBody = await response.text();
+        throw new Error(`FingerprintIQ API error (${response.status}): ${errorBody || response.statusText}`);
+      }
+      return [(await response.json()) as IdentifyResponse & { followUp?: string }, response.headers] as const;
+    });
     if (followUp) void this.sendFollowUp(followUp, pending).catch(() => {});
     if (this.cache) this.writeCache(result);
     if (this.persistence === "storage" && result.visitorToken) {
-      writeVisitorToken(this.apiKey, result.visitorToken, response.headers.has("x-fiq-cookie"));
+      writeVisitorToken(this.apiKey, result.visitorToken, headers.has("x-fiq-cookie"));
     }
     this.remember(result);
     return result;
@@ -192,20 +197,21 @@ export default class FingerprintIQ {
       void Promise.all([collectSlow(whenIdle), enoughBehavior]).then(resolve);
     });
     const signals = { ...collectLate(pending, this.collect), ...readNetwork(`${this.endpoint}/v1/identify`) };
-    await this.post("/v1/identify/follow-up", { followUp, signals });
+    await this.post("/v1/identify/follow-up", { followUp, signals }, this.timeout, async () => {});
   }
 
-  private async post(path: string, body: object, timeout = this.timeout): Promise<Response> {
+  /** `read` is inside the time limit too, because an answer can stall half way. */
+  private async post<T>(path: string, body: object, timeout: number, read: (response: Response) => Promise<T>): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
-      return await fetchPastPageExit(this.endpoint + path, {
+      return await read(await fetchPastPageExit(this.endpoint + path, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-API-Key": this.apiKey },
         body: JSON.stringify(body),
         signal: controller.signal,
         credentials: "include",
-      });
+      }));
     } finally {
       clearTimeout(timer);
     }

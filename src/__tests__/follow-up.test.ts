@@ -4,7 +4,7 @@ const collect = vi.hoisted(() => ({
   collectFast: vi.fn(async () => ({ canvas: null })),
   collectSlow: vi.fn(async () => {}),
   collectLate: vi.fn(() => ({ fonts: null, headless: { value: { markers: [] }, duration: 0 } })),
-  missingFrom: vi.fn(() => ["fonts"]),
+  missingFrom: vi.fn((signals: object) => ("fonts" in signals ? [] : ["fonts"])),
 }));
 vi.mock("../collect", () => collect);
 
@@ -67,6 +67,22 @@ describe("the slow signals", () => {
     expect(sent[0]!.body.signals).toMatchObject({ canvas: null, fonts: null });
   });
 
+  it("hold up complete: true for half of the time limit at most, and follow later", async () => {
+    let ready = () => {};
+    collect.collectSlow.mockImplementation(() => new Promise<void>((resolve) => { ready = resolve; }));
+    collect.collectLate.mockReturnValueOnce({ headless: { value: { markers: [] }, duration: 0 } } as never);
+    const result = identify({ complete: true });
+    await vi.advanceTimersByTimeAsync(2400);
+    expect(sent).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await result).toEqual({ visitorId: "iq_1" });
+    expect(sent[0]!.body.pending).toEqual(["fonts"]);
+    ready();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(paths()).toEqual(["/v1/identify", "/v1/identify/follow-up"]);
+    collect.collectSlow.mockImplementation(async () => {});
+  });
+
   it("can be read ahead of time, which sends nothing", async () => {
     collect.collectSlow.mockClear();
     await new FingerprintIQ({ apiKey: "fiq_live_abcdefgh" }).prepare();
@@ -92,4 +108,20 @@ it("keeps secrets in the page's address at home", async () => {
   expect(JSON.stringify(sent)).toContain("plan=pro");
   expect(JSON.stringify(sent)).not.toContain("s3cret");
   history.replaceState(null, "", "/");
+});
+
+it("gives up after the time limit, also when the answer stalls half way or signals took their share", async () => {
+  collect.collectSlow.mockImplementationOnce(() => new Promise(() => {}));
+  vi.mocked(fetch).mockImplementation(async (_url, init) => new Response(new ReadableStream({
+    start(body) {
+      body.enqueue(new TextEncoder().encode('{"visitorId":'));
+      init!.signal!.addEventListener("abort", () => body.error(init!.signal!.reason));
+    },
+  })));
+  const result = new FingerprintIQ({ apiKey: "fiq_live_abcdefgh", timeout: 3000 }).identify({ complete: true }).then(() => "answered", (error: Error) => error.name);
+  const state = () => Promise.race([result, Promise.resolve("waiting")]);
+  await vi.advanceTimersByTimeAsync(2900);
+  expect(await state()).toBe("waiting");
+  await vi.advanceTimersByTimeAsync(200);
+  expect(await state()).toBe("AbortError");
 });
