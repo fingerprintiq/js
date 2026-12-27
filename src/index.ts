@@ -26,7 +26,7 @@ export default class FingerprintIQ {
   private readonly timeout: number;
   private readonly collect: CollectOptions;
   private readonly cache: CacheConfig | false;
-  private readonly persistence: "none" | "storage";
+  private readonly persistence: "none" | "auto" | "storage";
 
   // Tracks the visitorId returned from the most recent identify() call.
   // Wallet-link auto-sync only runs once we have a visitor to attach to.
@@ -164,8 +164,8 @@ export default class FingerprintIQ {
     };
     const walletAddresses = getDiscoveredAddresses();
     if (walletAddresses.length > 0) payload.walletAddresses = walletAddresses;
-    if (this.persistence === "storage") {
-      payload.persistence = true;
+    if (this.persistence !== "none") {
+      payload.persistence = this.persistence === "auto" ? "auto" : true;
       const token = readVisitorToken(this.apiKey);
       if (token) payload.visitorToken = token;
     }
@@ -179,7 +179,7 @@ export default class FingerprintIQ {
     });
     if (followUp) void this.sendFollowUp(followUp, pending).catch(() => {});
     if (this.cache) this.writeCache(result);
-    if (this.persistence === "storage" && result.visitorToken) {
+    if (this.persistence !== "none" && result.visitorToken) {
       writeVisitorToken(this.apiKey, result.visitorToken, headers.has("x-fiq-cookie"));
     }
     this.remember(result);

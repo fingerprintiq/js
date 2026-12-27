@@ -10,9 +10,11 @@ export interface FingerprintIQConfig {
    * "storage" keeps a signed visitor token in your site's own localStorage and a
    * first-party cookie, which tells apart people whose devices look identical
    * (two iPhones). It needs consent wherever your cookies do.
+   * "auto" does the same, except where a site should ask first: the EEA, the UK,
+   * Switzerland, Turkey, Brazil and Quebec. Use "storage" after they agree.
    * Default "none": no identifier is stored.
    */
-  persistence?: "none" | "storage";
+  persistence?: "none" | "auto" | "storage";
   /** Report open developer tools as a signal of their own. Default false. */
   detectDevTools?: boolean;
 }
@@ -473,7 +475,7 @@ export interface IdentifyResponse {
   requestId: string;
   visitorId: string;
   identity?: IdentityResult;
-  /** Only with `persistence: "storage"`. The SDK stores it for you. */
+  /** Only with `persistence`. The SDK stores it for you. */
   visitorToken?: string;
   /** How complete the collected signals are. For match quality see `identity.confidence`. */
   confidence: number;
@@ -514,7 +516,7 @@ export interface IdentifyPayload {
   walletAddresses?: string[];
   tag?: unknown;
   linkedId?: string;
-  persistence?: boolean;
+  persistence?: boolean | "auto";
   visitorToken?: string;
 }
 

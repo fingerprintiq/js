@@ -1,6 +1,6 @@
 /**
  * Opt-in storage for the signed visitor token, in the customer's own origin.
- * Nothing here runs unless the site sets `persistence: "storage"`.
+ * Nothing here runs unless the site sets `persistence`.
  */
 const KEY = "fiq_vid";
 /** 400 days, the longest a browser will keep a cookie. */

@@ -36,6 +36,18 @@ describe("persistence", () => {
     expect(sent[1]).toMatchObject({ visitorToken: "fiq1.iq_1.mac" });
   });
 
+  it("lets the server decide with auto, and stores only what it gets", async () => {
+    await new FingerprintIQ({ apiKey: KEY, persistence: "auto" }).identify();
+    expect(sent[0]).toMatchObject({ persistence: "auto" });
+    expect(localStorage.getItem("fiq_vid_12345678")).toBe("fiq1.iq_1.mac");
+
+    localStorage.clear();
+    document.cookie = "fiq_vid_12345678=; Max-Age=0; Path=/";
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ visitorId: "iq_1" })));
+    await new FingerprintIQ({ apiKey: KEY, persistence: "auto" }).identify();
+    expect(stored()).toEqual([[], ""]);
+  });
+
   it("recovers from the cookie when localStorage was cleared", async () => {
     await new FingerprintIQ({ apiKey: KEY, persistence: "storage" }).identify();
     localStorage.clear();
