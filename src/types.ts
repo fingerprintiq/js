@@ -381,6 +381,8 @@ export interface Verdicts {
   privacyBrowser: { result: boolean; name: string | null };
   highActivity: { result: boolean };
   ipBlocklist: { result: boolean };
+  /** Only for visits from an iOS or Android app. */
+  app?: { emulator: boolean; rooted: boolean; hooked: boolean; debugger: boolean };
   velocity?: {
     distinctIp: { "5m": number; "1h": number; "24h": number };
     distinctCountry: { "5m": number; "1h": number; "24h": number };
