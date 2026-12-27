@@ -385,6 +385,8 @@ export interface Verdicts {
     distinctIp: { "5m": number; "1h": number; "24h": number };
     distinctCountry: { "5m": number; "1h": number; "24h": number };
     events: { "5m": number; "1h": number; "24h": number };
+    /** Visitors who came from this IP address, this one included. Mobile networks and companies share one. */
+    visitorsOnIp?: { "5m": number; "1h": number; "24h": number } | null;
   };
 }
 
