@@ -365,7 +365,8 @@ export interface Verdicts {
     /** Operator or tool, such as "Meta" or "Playwright", when known. */
     name?: string | null;
   };
-  vpn: { result: boolean; confidence: number };
+  /** `origin` is where the clock says the visitor is, when `result` is true. */
+  vpn: { result: boolean; confidence: number; origin?: { timezone: string; country: string | null } };
   tor: { result: boolean };
   proxy: { result: boolean };
   /** iCloud Private Relay. Not counted as a VPN. Missing in responses from before December 2026. */
@@ -408,6 +409,8 @@ export interface IdentityResult {
   lowEntropy: boolean;
   /** Visitors on an indistinguishable device that were kept separate. */
   relatedVisitors?: string[];
+  /** The same visitors, most likely first, with the chance that it was them. */
+  likelyVisitors?: Array<{ visitorId: string; probability: number }>;
 }
 
 export interface RuleDecision {
