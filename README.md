@@ -124,7 +124,7 @@ From version 0.6, the browser finishes sending an `identify()` call that has sta
 
 ### What it stores in the browser
 
-By default, nothing. `cache` stores the last response. From version 0.6, `persistence: 'storage'` keeps a signed visitor token in localStorage and a first-party cookie, and `fiq.clearVisitorToken()` removes it. Both may need consent. The IP address is stored on our side with each event. See [Privacy and GDPR](https://docs.fingerprintiq.com/guides/gdpr).
+By default, nothing. `cache` stores the last response. `persistence: 'auto'` keeps a signed visitor token in localStorage and a first-party cookie, except where people must agree first, such as the EU and the UK. `'storage'` keeps it everywhere, for people who have agreed. `fiq.clearVisitorToken()` removes it. The IP address is stored on our side with each event. See [Privacy and GDPR](https://docs.fingerprintiq.com/guides/gdpr).
 
 ## Check it on your server
 
