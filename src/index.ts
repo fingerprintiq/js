@@ -137,6 +137,10 @@ export default class FingerprintIQ {
   /** Forget this browser. Call it when a visitor withdraws consent. */
   clearVisitorToken(): void {
     clearVisitorToken(this.apiKey);
+    // The last answer names the visitor and holds a token too. Another page of this site may keep it elsewhere.
+    for (const storage of ["localStorage", "sessionStorage"] as const) {
+      try { window[storage].removeItem(this.getCacheKey()); } catch {}
+    }
   }
 
   private remember(result: IdentifyResponse): void {

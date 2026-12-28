@@ -36,6 +36,16 @@ describe("persistence", () => {
     expect(sent[1]).toMatchObject({ visitorToken: "fiq1.iq_1.mac" });
   });
 
+  it("forgets the last answer together with the token", async () => {
+    for (const storage of ["localStorage", "sessionStorage"] as const) {
+      await new FingerprintIQ({ apiKey: KEY, persistence: "storage", cache: { storage } }).identify();
+      expect(JSON.stringify({ ...window[storage] })).toContain("iq_1");
+      // A page of the same site that keeps no answers itself.
+      new FingerprintIQ({ apiKey: KEY }).clearVisitorToken();
+      expect([Object.keys(localStorage), Object.keys(sessionStorage), document.cookie]).toEqual([[], [], ""]);
+    }
+  });
+
   it("lets the server decide with auto, and stores only what it gets", async () => {
     await new FingerprintIQ({ apiKey: KEY, persistence: "auto" }).identify();
     expect(sent[0]).toMatchObject({ persistence: "auto" });
