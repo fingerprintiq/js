@@ -80,14 +80,22 @@ describe("a browser without graphics", () => {
     return { first, pending: page.missingFrom(first) };
   };
 
-  it("says in the first request that WebRTC fails", async () => {
+  it("says in the first request that WebRTC fails, if that shows at once", async () => {
     const { first, pending } = await firstRequest(() => Promise.reject(new Error("not allowed")));
     expect(first).toMatchObject({ webgl: null, webrtc: null });
     expect(pending).not.toContain("webrtc");
   });
 
   it("does not wait for a slow connection, and does not call it missing", async () => {
-    const { first, pending } = await firstRequest(() => new Promise(() => {}));
+    let connecting = false;
+    const { first, pending } = await firstRequest(async () => {
+      connecting = true;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      connecting = false;
+      return null;
+    });
+    // Bots leave within a third of a second, so the first request may not wait for this.
+    expect(connecting).toBe(true);
     expect(first).not.toHaveProperty("webrtc");
     expect(pending).toContain("webrtc");
   });
