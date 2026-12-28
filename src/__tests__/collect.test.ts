@@ -59,6 +59,18 @@ describe("collection", () => {
   }, 10_000);
 });
 
+it("starts no more slow signals once it is told to stop, and a later call reads the rest", async () => {
+  vi.resetModules();
+  const page = await import("../collect");
+  const stop = new AbortController();
+  let steps = 0;
+  await page.collectSlow(async () => { if (++steps === 3) stop.abort(); }, stop.signal);
+  expect(steps).toBe(3);
+  expect(page.missingFrom(page.collectLate(["fonts", "intl"], options))).toEqual(expect.arrayContaining(["fonts", "intl"]));
+  await page.collectSlow(async () => {});
+  expect(Object.keys(page.collectLate(["fonts", "intl"], options))).toEqual(expect.arrayContaining(["fonts", "intl"]));
+}, 10_000);
+
 it("says in the first request that a browser has no WebRTC", async () => {
   vi.resetModules();
   const page = await import("../collect");

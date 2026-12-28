@@ -80,7 +80,18 @@ const { result, loading, error } = useFingerprintIQ({ apiKey: 'fiq_live_...' });
 </template>
 ```
 
-Each subpath auto-calls `identify()` on mount. Pass `manual: true` to skip and call `identify()` yourself when ready.
+Each subpath auto-calls `identify()` on mount. Pass `manual: true` to skip that and call `identify()` yourself when ready.
+
+For a form, pass `prepare: true` instead (from version 0.10). The hook then reads the signals while the page is idle, sends us nothing, and waits for your call. With every signal, that takes about 0.2 seconds instead of 1.7:
+
+```tsx
+const { identify } = useFingerprintIQ({ apiKey: 'fiq_live_...', prepare: true });
+
+// On submit. An ad blocker may stop it, so go on without an answer.
+const visitor = await identify({ complete: true }).catch(() => null);
+```
+
+If you must ask the visitor first, pass `manual: true` and call the `prepare()` that the hook returns after they agree.
 
 ## What it reads
 
@@ -107,7 +118,7 @@ From version 0.7, `identify()` sends the fast signals and resolves with the answ
 Before a decision, such as a signup, read ahead so that nobody waits:
 
 ```javascript
-// When the form opens. Reads what it can while the page is idle, and sends nothing.
+// When the form opens. Reads what it can while the page is idle, and sends us nothing.
 fiq.prepare();
 
 // When it is sent. About as quick as a normal call, with every signal.

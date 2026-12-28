@@ -85,9 +85,18 @@ describe("the slow signals", () => {
 
   it("can be read ahead of time, which sends nothing", async () => {
     collect.collectSlow.mockClear();
-    await new FingerprintIQ({ apiKey: "fiq_live_abcdefgh" }).prepare();
+    const ready = new FingerprintIQ({ apiKey: "fiq_live_abcdefgh" }).prepare();
+    await vi.advanceTimersByTimeAsync(100);
+    await ready;
     expect(collect.collectSlow).toHaveBeenCalled();
     expect(sent).toEqual([]);
+  });
+
+  it("can be read ahead without a rejection that nobody handles", async () => {
+    collect.collectFast.mockRejectedValueOnce(new Error("no document"));
+    const ready = new FingerprintIQ({ apiKey: "fiq_live_abcdefgh" }).prepare();
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(ready).resolves.toBeUndefined();
   });
 
   it("fail without a word", async () => {

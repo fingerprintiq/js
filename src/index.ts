@@ -95,11 +95,17 @@ export default class FingerprintIQ {
 
   /**
    * Read what can be read ahead while the page is idle, so that a later
-   * `identify({ complete: true })` hardly waits. Sends nothing.
+   * `identify({ complete: true })` hardly waits. Sends us nothing, and never
+   * rejects: nobody waits for it, and identify() reads again what is missing.
+   * @param signal Stops it before the next reading, for a form that is gone.
    */
-  async prepare(): Promise<void> {
-    await collectFast(this.collect);
-    await collectSlow(whenIdle);
+  async prepare(signal?: AbortSignal): Promise<void> {
+    try {
+      await whenIdle();
+      if (signal?.aborted) return;
+      await collectFast(this.collect);
+      await collectSlow(whenIdle, signal);
+    } catch {}
   }
 
   async identify(options?: IdentifyOptions): Promise<IdentifyResponse> {

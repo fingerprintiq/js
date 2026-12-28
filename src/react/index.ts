@@ -7,6 +7,11 @@ import type { FingerprintIQConfig, IdentifyOptions, IdentifyResponse } from "../
 export interface UseFingerprintIQOptions extends FingerprintIQConfig {
   /** Skip the auto-identify on mount. Defaults to false. */
   manual?: boolean;
+  /**
+   * Read the signals once the page is idle, and wait for your identify() call.
+   * `identify({ complete: true })` is quick then. Includes `manual`. Defaults to false.
+   */
+  prepare?: boolean;
   /** Options passed to the first identify() call on mount. */
   identifyOptions?: IdentifyOptions;
 }
@@ -16,13 +21,17 @@ export interface UseFingerprintIQResult {
   loading: boolean;
   error: Error | null;
   identify: (options?: IdentifyOptions) => Promise<IdentifyResponse>;
+  /** Read the signals now, for example once the visitor agrees. Never rejects. */
+  prepare: () => Promise<void>;
 }
 
 export function useFingerprintIQ(
   options: UseFingerprintIQOptions,
 ): UseFingerprintIQResult {
-  const { manual, identifyOptions, ...config } = options;
+  const { manual: waits, prepare: readsAhead, identifyOptions, ...config } = options;
+  const manual = waits || readsAhead;
   const clientRef = useRef<FingerprintIQ | null>(null);
+  const unmountRef = useRef<AbortController | null>(null);
   const cacheStorage = config.cache ? config.cache.storage : null;
   const cacheTtl = config.cache ? config.cache.ttl ?? null : null;
 
@@ -42,6 +51,20 @@ export function useFingerprintIQ(
     cacheStorage,
     cacheTtl,
   ]);
+
+  useEffect(() => {
+    const unmount = new AbortController();
+    unmountRef.current = unmount;
+    return () => unmount.abort();
+  }, []);
+
+  const prepare = useCallback(async (): Promise<void> => {
+    await clientRef.current?.prepare(unmountRef.current?.signal);
+  }, []);
+
+  useEffect(() => {
+    if (readsAhead) void prepare();
+  }, [readsAhead, prepare]);
 
   const identify = useCallback(
     async (callOptions?: IdentifyOptions): Promise<IdentifyResponse> => {
@@ -80,7 +103,7 @@ export function useFingerprintIQ(
     });
   }, [identify, optionsKey, manual]);
 
-  return { result, loading, error, identify };
+  return { result, loading, error, identify, prepare };
 }
 
 export type { FingerprintIQConfig, IdentifyOptions, IdentifyResponse };

@@ -159,11 +159,12 @@ export function missingFrom(signals: Signals): SignalName[] {
   return ([...Object.keys(SLOW), "behavioralRisk"] as SignalName[]).filter((name) => !(name in signals));
 }
 
-/** Read the slow signals. `pause` runs before each task. */
-export async function collectSlow(pause: Pause): Promise<void> {
+/** Read the slow signals. `pause` runs before each task. After `signal` aborts, what has started ends and nothing else starts. */
+export async function collectSlow(pause: Pause, signal?: AbortSignal): Promise<void> {
   const readings: Promise<void>[] = [];
   for (const [name, collect] of Object.entries(SLOW)) {
     await pause();
+    if (signal?.aborted) return;
     readings.push(readOnce(name as SignalName, () => collect(pause), PATIENT.has(name) ? PATIENT_LIMIT_MS : LIMIT_MS));
   }
   await Promise.all(readings);

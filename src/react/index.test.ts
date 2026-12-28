@@ -1,14 +1,18 @@
 // sdk/src/react/index.test.ts
 /** @vitest-environment jsdom */
+import { StrictMode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
 
-vi.mock("../collect", async (original) => ({ ...(await original<object>()), collectFast: async () => ({}) }));
+const collect = vi.hoisted(() => ({ collectFast: vi.fn(async () => ({})), collectSlow: vi.fn(async (_pause: unknown, _signal?: AbortSignal) => {}) }));
+vi.mock("../collect", async (original) => ({ ...(await original<object>()), ...collect }));
+const idle = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 import { useFingerprintIQ } from "./index";
 
 describe("useFingerprintIQ", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     Reflect.deleteProperty(navigator, "userAgentData");
     sessionStorage.clear();
     vi.stubGlobal(
@@ -123,5 +127,85 @@ describe("useFingerprintIQ", () => {
         headers: expect.objectContaining({ "X-API-Key": "fiq_live_test" }),
       }),
     );
+  });
+
+  describe("reading ahead", () => {
+    const form = () => useFingerprintIQ({ apiKey: "fiq_live_test", prepare: true });
+
+    it("reads once for a form, and sends nothing", async () => {
+      const { result, rerender } = renderHook(() => form());
+      rerender();
+      await act(idle);
+      rerender();
+      await act(idle);
+      expect(collect.collectSlow).toHaveBeenCalledTimes(1);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(result.current.loading).toBe(false);
+    });
+
+    it("reads once in StrictMode, which mounts twice", async () => {
+      renderHook(() => form(), { wrapper: StrictMode });
+      await act(idle);
+      expect(collect.collectFast).toHaveBeenCalledTimes(1);
+      expect(collect.collectSlow).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads nothing with manual: true alone, because the site may still wait for a yes", async () => {
+      const { result } = renderHook(() => useFingerprintIQ({ apiKey: "fiq_live_test", manual: true }));
+      await act(idle);
+      expect(collect.collectFast).not.toHaveBeenCalled();
+      expect(collect.collectSlow).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+
+      await act(() => result.current.prepare());
+      expect(collect.collectSlow).toHaveBeenCalledTimes(1);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("starts when prepare turns true after the yes", async () => {
+      const { rerender } = renderHook(
+        ({ agreed }) => useFingerprintIQ({ apiKey: "fiq_live_test", manual: true, prepare: agreed }),
+        { initialProps: { agreed: false } },
+      );
+      await act(idle);
+      expect(collect.collectFast).not.toHaveBeenCalled();
+      rerender({ agreed: true });
+      await act(idle);
+      expect(collect.collectSlow).toHaveBeenCalledTimes(1);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("does not start once the form is gone, and stops when it goes", async () => {
+      renderHook(() => form()).unmount();
+      await idle();
+      expect(collect.collectFast).not.toHaveBeenCalled();
+
+      const { unmount } = renderHook(() => form());
+      await act(idle);
+      const signal = collect.collectSlow.mock.calls[0]![1]!;
+      expect(signal.aborted).toBe(false);
+      unmount();
+      expect(signal.aborted).toBe(true);
+    });
+
+    it("does not get in the way of an early identify()", async () => {
+      const { result } = renderHook(() => form());
+      await act(async () => { await result.current.identify({ complete: true }); });
+      expect(result.current.result?.visitorId).toBe("iq_hook_test");
+      expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/v1/identify"))).toHaveLength(1);
+    });
+
+    it("keeps a failure to itself", async () => {
+      collect.collectFast.mockRejectedValueOnce(new Error("no document"));
+      const { result } = renderHook(() => form());
+      await act(idle);
+      expect(result.current.error).toBe(null);
+    });
+
+    it("leaves a hook that identifies on mount alone", async () => {
+      renderHook(() => useFingerprintIQ({ apiKey: "fiq_live_test" }));
+      await act(idle);
+      expect(collect.collectFast).toHaveBeenCalledTimes(1);
+    });
   });
 });
