@@ -74,17 +74,38 @@ function maskAfterHost(address: string): string {
   return maskPath(path) + query;
 }
 
+/** "Why_we-built-it" is an anchor. A lone short code is a key too: "/test/abc#k3y9x2". */
+function isKey(value: string, isAlone = false): boolean {
+  const words = value.replace(/(^|[-_ ])[A-Z](?=[a-z])/g, (start) => start.toLowerCase()).replace(/ /g, "-");
+  return (isAlone || value.length >= 16) && isRandom(words);
+}
+
+/**
+ * Browsers never send what stands after the "#", so apps keep their keys there:
+ * "#<key>", "#/pad/edit/<key>/", "#room=<id>,<key>". Nothing random stays,
+ * whatever it is called.
+ */
+function maskFragment(fragment: string): string {
+  const maskKeys = (part: string, isAlone?: boolean) => (part.includes(MASKED) || !decode(part).split(/[!,:;|.]/).some((value) => isKey(value, isAlone)) ? part : MASKED);
+  const maskParams = (query: string) => query.split("&").map(maskParam).map((pair) => {
+    const eq = pair.indexOf("=") + 1;
+    return pair.slice(0, eq) + maskKeys(pair.slice(eq));
+  }).join("&");
+  // "#access_token=..." from sign-in callbacks, or "#/reset/abc?token=..." from hash routers.
+  if (fragment.includes("=") && !fragment.includes("?")) return maskParams(fragment);
+  const q = fragment.indexOf("?");
+  const path = q < 0 ? fragment : fragment.slice(0, q);
+  const isAlone = !path.includes("/");
+  return maskPath(path).split("/").map((segment) => maskKeys(segment, isAlone)).join("/") + (q < 0 ? "" : `?${maskParams(fragment.slice(q + 1))}`);
+}
+
 /** Masks a full URL or a path with a query, and leaves everything else as it was sent. */
 export function maskUrl(url: unknown): string | null {
   if (typeof url !== "string") return null;
   const h = url.indexOf("#");
   const address = h < 0 ? url : url.slice(0, h);
-  const fragment = h < 0 ? "" : url.slice(h + 1);
   const [, origin = "", rest = ""] = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)?([^]*)$/i.exec(address) ?? [];
   // "https://user:password@host" is a login.
   const host = origin.replace(/\/\/[^@]*@/, `//${MASKED}@`);
-  // "#access_token=..." from sign-in callbacks, or "#/reset/abc?token=..." from hash routers.
-  const isParams = fragment.includes("=") && !fragment.includes("?");
-  const masked = isParams ? fragment.split("&").map(maskParam).join("&") : maskAfterHost(fragment);
-  return host + maskAfterHost(rest) + (h < 0 ? "" : `#${masked}`);
+  return host + maskAfterHost(rest) + (h < 0 ? "" : `#${maskFragment(url.slice(h + 1))}`);
 }
