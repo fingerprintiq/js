@@ -8,8 +8,8 @@
     "start": "next start"
   },
   "dependencies": {
-    "@fingerprintiq/js": "^0.10.0",
-    "@fingerprintiq/server": "^0.7.2",
+    "@fingerprintiq/js": "^0.10.1",
+    "@fingerprintiq/server": "^0.7.3",
     "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
