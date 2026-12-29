@@ -1,6 +1,7 @@
 import type { WebRTCSignal } from "../types";
 
-const GATHERING_LIMIT_MS = 1200;
+/** For the offer and the search together, and less than collect.ts gives a signal. On a busy computer the offer alone can take a second. */
+const LIMIT_MS = 1200;
 
 export async function collectWebRTC(): Promise<WebRTCSignal | null> {
   if (typeof RTCPeerConnection === "undefined") return null;
@@ -9,14 +10,14 @@ export async function collectWebRTC(): Promise<WebRTCSignal | null> {
   try {
     connection.createDataChannel("");
     const gathered = new Promise<void>((resolve) => {
-      setTimeout(resolve, GATHERING_LIMIT_MS);
       connection.onicecandidate = ({ candidate }) => {
         if (candidate) candidates.push(candidate.candidate);
         else resolve();
       };
     });
-    await connection.setLocalDescription(await connection.createOffer());
-    await gathered;
+    const search = connection.createOffer().then((offer) => connection.setLocalDescription(offer)).then(() => gathered);
+    // A slow computer is not a browser without WebRTC, so then we report what came in so far, if only that it is there.
+    await Promise.race([search, new Promise((resolve) => setTimeout(resolve, LIMIT_MS))]);
   } finally {
     connection.close();
   }
