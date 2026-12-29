@@ -35,7 +35,7 @@ describe("webrtc", () => {
     vi.stubGlobal("RTCPeerConnection", function () { return { ...slow, close, createDataChannel() {} }; });
     const reading = collectWebRTC();
     await vi.advanceTimersByTimeAsync(1200);
-    expect(await reading).toEqual({ candidateCount: 0, candidateTypes: [], publicAddresses: [] });
+    expect(await reading).toEqual({ candidateCount: 0, timedOut: true, candidateTypes: [], publicAddresses: [] });
     expect(close).toHaveBeenCalledOnce();
   });
 

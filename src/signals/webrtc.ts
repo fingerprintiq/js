@@ -7,6 +7,7 @@ export async function collectWebRTC(): Promise<WebRTCSignal | null> {
   if (typeof RTCPeerConnection === "undefined") return null;
   const connection = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }] });
   const candidates: string[] = [];
+  let timedOut = false;
   try {
     connection.createDataChannel("");
     const gathered = new Promise<void>((resolve) => {
@@ -17,7 +18,7 @@ export async function collectWebRTC(): Promise<WebRTCSignal | null> {
     });
     const search = connection.createOffer().then((offer) => connection.setLocalDescription(offer)).then(() => gathered);
     // A slow computer is not a browser without WebRTC, so then we report what came in so far, if only that it is there.
-    await Promise.race([search, new Promise((resolve) => setTimeout(resolve, LIMIT_MS))]);
+    await Promise.race([search, new Promise<void>((resolve) => setTimeout(() => { timedOut = true; resolve(); }, LIMIT_MS))]);
   } finally {
     connection.close();
   }
@@ -25,6 +26,7 @@ export async function collectWebRTC(): Promise<WebRTCSignal | null> {
   const fields = candidates.filter(Boolean).map((candidate) => candidate.split(" "));
   return {
     candidateCount: candidates.length,
+    ...(timedOut ? { timedOut } : {}),
     candidateTypes: [...new Set(fields.map((field) => field[7]!))],
     publicAddresses: [...new Set(fields.filter((field) => field[7] === "srflx").map((field) => field[4]!))],
   };

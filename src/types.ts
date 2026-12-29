@@ -115,6 +115,8 @@ export interface FontSignal {
 
 export interface WebRTCSignal {
   candidateCount: number;
+  /** Set when time ran out, so what is missing here may only have been slow. */
+  timedOut?: true;
   candidateTypes: string[];
   /** Addresses the STUN server saw. Behind a proxy they can differ from the request's. */
   publicAddresses: string[];
