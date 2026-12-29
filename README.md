@@ -22,6 +22,14 @@ pnpm add @fingerprintiq/js
 yarn add @fingerprintiq/js
 ```
 
+## Start from a finished app
+
+A Next.js signup form that refuses bots and locks nobody out. It runs without an account:
+
+```bash
+npx create-next-app@latest my-app --example https://github.com/fingerprintiq/js/tree/main/examples/nextjs
+```
+
 ## Quick Start
 
 ```typescript
