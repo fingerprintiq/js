@@ -5,7 +5,7 @@
 [![bundle size](https://img.shields.io/bundlephobia/minzip/@fingerprintiq/js)](https://bundlephobia.com/package/@fingerprintiq/js)
 [![license](https://img.shields.io/npm/l/@fingerprintiq/js.svg)](./LICENSE)
 
-Know who is on your page: a returning visitor, a new one, or a bot. The SDK reads 31 browser signals, our edge adds what it sees of the connection, and you get a visitor ID with verdicts.
+Know who is on your page: a returning visitor, a new one, or a bot. The SDK reads 32 browser signals, our edge adds what it sees of the connection, and you get a visitor ID with verdicts.
 
 - **Docs**: [docs.fingerprintiq.com](https://docs.fingerprintiq.com)
 - **SDK reference**: [docs.fingerprintiq.com/sdk/javascript](https://docs.fingerprintiq.com/sdk/javascript)
@@ -103,7 +103,7 @@ If you must ask the visitor first, pass `manual: true` and call the `prepare()` 
 
 ## What it reads
 
-Canvas, graphics card, audio, fonts, voices, screen, system fonts, languages, time zone, browser features, wallet extensions, and signs of automation or tampering. [All 31 signals](https://docs.fingerprintiq.com/signals/overview). It never asks the visitor for a permission.
+Canvas, graphics card, audio, fonts, voices, screen, system fonts, display settings, languages, time zone, browser features, wallet extensions, and signs of automation or tampering. [All 32 signals](https://docs.fingerprintiq.com/signals/overview). It never asks the visitor for a permission.
 
 Our edge adds the TLS handshake, HTTP version, header order, network owner and round-trip time.
 

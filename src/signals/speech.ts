@@ -1,7 +1,7 @@
 import type { SpeechSignal } from "../types";
 import { sha256 } from "../hash";
 
-/** Chrome adds voices in several rounds, up to a few seconds after the first. */
+/** Chrome adds voices in several rounds, up to a few seconds after the first. Safari has them all at once. */
 const QUIET_MS = 1000;
 
 /** Resolves once the list has stopped growing. */
@@ -10,10 +10,11 @@ function settledVoices(): Promise<SpeechSynthesisVoice[]> {
     let timer: ReturnType<typeof setTimeout>;
     const restart = () => {
       clearTimeout(timer);
+      const allThere = "GestureEvent" in window && speechSynthesis.getVoices().length > 0;
       timer = setTimeout(() => {
         speechSynthesis.removeEventListener?.("voiceschanged", restart);
         resolve(speechSynthesis.getVoices());
-      }, QUIET_MS);
+      }, allThere ? 0 : QUIET_MS);
     };
     speechSynthesis.addEventListener?.("voiceschanged", restart);
     speechSynthesis.getVoices(); // starts loading them

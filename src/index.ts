@@ -6,6 +6,7 @@ import { maskUrl } from "./mask-secrets";
 import { readNetwork } from "./signals/network";
 import { initWalletListener, getDiscoveredAddresses, onWalletAddress } from "./signals/wallet-connect";
 import { fetchPastPageExit } from "./transport";
+import { SDK_VERSION } from "./version";
 import { clearVisitorToken, readVisitorToken, writeVisitorToken } from "./visitor-token";
 
 const DEFAULT_ENDPOINT = "https://fingerprintiq.com";
@@ -165,6 +166,7 @@ export default class FingerprintIQ {
 
     const payload: IdentifyPayload = {
       signals,
+      sdk: SDK_VERSION,
       pending: pending.length > 0 ? pending : undefined,
       timestamp: Date.now(),
       url: maskUrl(globalThis.location?.href) ?? "",

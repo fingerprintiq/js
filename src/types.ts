@@ -97,6 +97,8 @@ export interface WebGPUSignal {
   architecture: string;
   /** Sorted, because browsers list them in changing order. */
   features: string[];
+  /** Of all limits of the graphics chip, such as the largest buffer. */
+  limitsHash: string | null;
 }
 
 export interface AudioSignal {
@@ -228,6 +230,22 @@ export interface PlatformFeaturesSignal {
   hash: string;
 }
 
+export interface SettingsSignal {
+  /** Safari: the text size of the system in pixels. Chrome: its scale, where 1 is normal. */
+  textSize: number | null;
+  /** The browser's own size for text and for code, in pixels. */
+  fontSizes: Array<number | null>;
+  /** Media queries that match, such as "prefers-reduced-motion: reduce". */
+  accessibility: string[];
+  display: string[];
+  input: string[];
+  isDark: boolean;
+  /** 0 where they lie on top of the page. On a Mac that depends on the mouse. */
+  scrollbarWidth: number;
+  /** The characters on nine keys. Only Chromium on a computer tells. */
+  keyboard: string | null;
+}
+
 export interface UAClientHintsBrand {
   brand: string;
   version: string;
@@ -344,6 +362,7 @@ export interface ClientSignals {
   resistance: SignalResult<ResistanceSignal> | null;
   codec: SignalResult<CodecSignal> | null;
   platformFeatures: SignalResult<PlatformFeaturesSignal> | null;
+  settings: SignalResult<SettingsSignal> | null;
   uaClientHints: SignalResult<UAClientHintsSignal> | null;
   capabilityVector: SignalResult<CapabilityVectorSignal> | null;
   geometryVector: SignalResult<GeometryVectorSignal> | null;
@@ -514,6 +533,8 @@ export interface IdentifyResponse {
 
 export interface IdentifyPayload {
   signals: Partial<ClientSignals>;
+  /** The version of this SDK. */
+  sdk: string;
   /** Signals that follow in a second request, if the server asks for them. */
   pending?: string[];
   timestamp: number;

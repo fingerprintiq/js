@@ -20,6 +20,7 @@ import { collectPlatformFeatures } from "./signals/platformFeatures";
 import { collectResistance } from "./signals/resistance";
 import { collectRuntimeVector } from "./signals/runtimeVector";
 import { collectScreen } from "./signals/screen";
+import { collectSettings } from "./signals/settings";
 import { collectSpeech } from "./signals/speech";
 import { collectSvg } from "./signals/svg";
 import { collectTimezone } from "./signals/timezone";
@@ -45,7 +46,7 @@ const LIMIT_MS = 1500;
 const PATIENT = new Set(["fonts", "intl", "speech"]);
 const PATIENT_LIMIT_MS = 5000;
 
-/** Not needed to recognise a visitor, so the first request leaves without them. */
+/** The first request does not wait for them. */
 const SLOW: { [Name in SignalName]?: (pause: Pause) => unknown } = {
   webgpu: collectWebGPU,
   incognito: collectIncognito,
@@ -55,6 +56,14 @@ const SLOW: { [Name in SignalName]?: (pause: Pause) => unknown } = {
   codec: collectCodecs,
   intl: collectIntl,
 };
+
+/**
+ * An iPhone tells little that the next one does not. These two set half of the
+ * lookalikes apart and never change, so Safari starts on them at once. They go
+ * with the first request when they are ready by then, and later when not.
+ */
+const HEAD_START = ["webgpu", "speech"] as const;
+const isSafari = () => "GestureEvent" in window;
 
 /** What costs time and cannot change while the page is open is read once. */
 const known: Signals = {};
@@ -109,6 +118,7 @@ export async function collectFast(options: CollectOptions): Promise<Signals> {
   };
 
   // These work on other threads, so they get a head start.
+  if (isSafari()) for (const name of HEAD_START) void readSlow(name);
   once("workerScope", () => collectWorkerScope(graphics));
   once("uaClientHints", collectUaClientHints);
   checkChromeParts();
@@ -133,6 +143,7 @@ export async function collectFast(options: CollectOptions): Promise<Signals> {
     once("cssStyle", () => collectCssStyle(frame));
     once("domRect", () => collectDOMRect(frame.document));
     once("svg", () => collectSvg(frame.document));
+    now("settings", () => collectSettings(frame));
     now("integrity", () => collectIntegrity(frame));
     Object.assign(fresh, readAutomation(frame, options));
   });
@@ -159,13 +170,15 @@ export function missingFrom(signals: Signals): SignalName[] {
   return ([...Object.keys(SLOW), "behavioralRisk"] as SignalName[]).filter((name) => !(name in signals));
 }
 
+const readSlow = (name: SignalName, pause: Pause = breathe) => readOnce(name, () => SLOW[name]!(pause), PATIENT.has(name) ? PATIENT_LIMIT_MS : LIMIT_MS);
+
 /** Read the slow signals. `pause` runs before each task. After `signal` aborts, what has started ends and nothing else starts. */
 export async function collectSlow(pause: Pause, signal?: AbortSignal): Promise<void> {
   const readings: Promise<void>[] = [];
-  for (const [name, collect] of Object.entries(SLOW)) {
+  for (const name of Object.keys(SLOW) as SignalName[]) {
     await pause();
     if (signal?.aborted) return;
-    readings.push(readOnce(name as SignalName, () => collect(pause), PATIENT.has(name) ? PATIENT_LIMIT_MS : LIMIT_MS));
+    readings.push(readSlow(name, pause));
   }
   await Promise.all(readings);
 }
