@@ -231,15 +231,14 @@ export interface PlatformFeaturesSignal {
 }
 
 export interface SettingsSignal {
-  /** Safari: the text size of the system in pixels. Chrome: its scale, where 1 is normal. */
-  textSize: number | null;
-  /** The browser's own size for text and for code, in pixels. */
-  fontSizes: Array<number | null>;
-  /** Media queries that match, such as "prefers-reduced-motion: reduce". */
-  accessibility: string[];
+  /**
+   * Of text size, contrast, reduced motion and changed colours. They can say
+   * something about a person's eyesight or health, so only a hash leaves the device.
+   */
+  accessibilityHash: string;
+  /** Media queries that match, such as "color-gamut: p3". */
   display: string[];
   input: string[];
-  isDark: boolean;
   /** 0 where they lie on top of the page. On a Mac that depends on the mouse. */
   scrollbarWidth: number;
   /** The characters on nine keys. Only Chromium on a computer tells. */

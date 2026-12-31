@@ -11,11 +11,18 @@ const read = (matches: string[] = []) => withFrame((frame) => {
   return collectSettings(frame as FrameWindow);
 });
 
-it("says which settings are on, and leaves the page as it was", async () => {
+it("reads the display and the input, and leaves the page as it was", async () => {
   const before = document.documentElement.outerHTML;
-  const settings = await read(["(prefers-reduced-motion: reduce)", "(prefers-color-scheme: dark)", "(any-pointer: coarse)"]);
-  expect(settings).toMatchObject({ accessibility: ["prefers-reduced-motion: reduce"], input: ["any-pointer: coarse"], display: [], isDark: true, scrollbarWidth: 0, keyboard: null });
+  const settings = await read(["(color-gamut: p3)", "(any-pointer: coarse)"]);
+  expect(settings).toMatchObject({ input: ["any-pointer: coarse"], display: ["color-gamut: p3"], scrollbarWidth: 0, keyboard: null });
   expect(document.documentElement.outerHTML).toBe(before);
+});
+
+it("tells settings for accessibility apart without saying which are on", async () => {
+  const [usual, again, still, bold] = await Promise.all([[], [], ["(prefers-reduced-motion: reduce)"], ["(prefers-contrast: more)"]].map(read));
+  expect(again).toEqual(usual);
+  expect(new Set([usual, still, bold].map((settings) => settings!.accessibilityHash)).size).toBe(3);
+  expect(JSON.stringify([still, bold])).not.toMatch(/motion|contrast/);
 });
 
 it("reads the keyboard where the browser tells, and goes on where it refuses", async () => {
